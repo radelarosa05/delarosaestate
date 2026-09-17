@@ -27,6 +27,106 @@
     let consoleWaitersMap = {};
     let currentHoldersRoleFilter = 'all';
 
+    const AUDIT_STORAGE_KEY = 'dds.auditTrail.v1';
+    const AUDIT_USER_KEY = 'dds.auditUser.v1';
+    const AUDIT_MAX_EVENTS = 10000;
+    let auditUser = null;
+    let auditTrail = [];
+
+    function createAuditId() {
+      return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    }
+
+    function initAuditTrail() {
+      try {
+        auditUser = JSON.parse(localStorage.getItem(AUDIT_USER_KEY) || 'null');
+        auditTrail = JSON.parse(localStorage.getItem(AUDIT_STORAGE_KEY) || '[]');
+      } catch (_) {
+        auditUser = null;
+        auditTrail = [];
+      }
+
+      if (!auditUser || !auditUser.userId) {
+        auditUser = { userId: createAuditId(), displayName: 'Anonymous user', createdAt: new Date().toISOString() };
+        persistAuditUser();
+      }
+
+      recordAuditEvent('app_access', 'application', { path: window.location.pathname });
+      document.addEventListener('change', (event) => {
+        const input = event.target;
+        if (!(input instanceof HTMLInputElement) || input.type !== 'file' || !input.files?.length) return;
+        recordAuditEvent('file_selected', input.id || 'file-input', {
+          fileName: input.files[0].name,
+          fileSize: input.files[0].size,
+          fileCount: input.files.length
+        });
+      }, true);
+    }
+
+    function persistAuditUser() {
+      try { localStorage.setItem(AUDIT_USER_KEY, JSON.stringify(auditUser)); } catch (_) {}
+    }
+
+    function persistAuditTrail() {
+      try { localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(auditTrail.slice(-AUDIT_MAX_EVENTS))); } catch (_) {}
+    }
+
+    function recordAuditEvent(eventType, tool, details = {}) {
+      const event = {
+        eventId: createAuditId(),
+        timestamp: new Date().toISOString(),
+        eventType,
+        tool,
+        userId: auditUser?.userId || 'unknown',
+        userName: auditUser?.displayName || 'Anonymous user',
+        details
+      };
+      auditTrail.push(event);
+      if (auditTrail.length > AUDIT_MAX_EVENTS) auditTrail = auditTrail.slice(-AUDIT_MAX_EVENTS);
+      persistAuditTrail();
+      if (currentTab === 'feedback') renderAuditTrail();
+    }
+
+    function setAuditUserName(value) {
+      const displayName = (value || '').trim().slice(0, 100) || 'Anonymous user';
+      auditUser.displayName = displayName;
+      persistAuditUser();
+      recordAuditEvent('identity_updated', 'audit_trail');
+      renderAuditTrail();
+    }
+
+    function renderAuditTrail() {
+      const identity = document.getElementById('audit-user-id');
+      const nameInput = document.getElementById('audit-user-name');
+      const count = document.getElementById('audit-event-count');
+      const list = document.getElementById('audit-event-list');
+      if (!identity || !nameInput || !count || !list || !auditUser) return;
+      identity.textContent = auditUser.userId;
+      nameInput.value = auditUser.displayName;
+      count.textContent = `${auditTrail.length.toLocaleString()} events`;
+      list.innerHTML = auditTrail.slice().reverse().slice(0, 100).map(event => {
+        const detail = event.details?.fileName ? ` - ${event.details.fileName}` : '';
+        return `<li class="px-3 py-2 border-b border-slate-200 dark:border-slate-700"><div class="flex justify-between gap-3"><span class="font-semibold">${escapeHtml(event.eventType)}</span><time class="text-slate-400">${escapeHtml(new Date(event.timestamp).toLocaleString())}</time></div><div class="text-slate-500 dark:text-slate-400">${escapeHtml(event.tool)}${escapeHtml(detail)}</div></li>`;
+      }).join('') || '<li class="p-4 text-center text-slate-400">No audit events recorded.</li>';
+    }
+
+    function downloadAuditTrail() {
+      const blob = new Blob([JSON.stringify({ user: auditUser, events: auditTrail }, null, 2)], { type: 'application/json' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `dds-audit-trail-${new Date().toISOString().slice(0, 10)}.json`;
+      link.click();
+      URL.revokeObjectURL(link.href);
+      recordAuditEvent('audit_exported', 'audit_trail');
+    }
+
+    function clearAuditTrail() {
+      auditTrail = [];
+      persistAuditTrail();
+      recordAuditEvent('audit_cleared', 'audit_trail');
+      renderAuditTrail();
+    }
+
     // Intelligent HTTP Thread State
     let rawHttpThreads = [];
     let parsedThreadAnalysis = null;
@@ -102,6 +202,7 @@
     };
 
     window.addEventListener('DOMContentLoaded', () => {
+      initAuditTrail();
       if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
         document.documentElement.classList.add('dark');
       }
@@ -149,6 +250,7 @@
       }
       
       currentTab = nextTabId;
+      recordAuditEvent('tool_access', nextTabId);
       document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
 
       const targetTab = document.getElementById(`tab-${nextTabId}`);
@@ -156,6 +258,7 @@
 
       updateNavbarActiveState(nextTabId);
       updateMemoryStatusWidget();
+      if (nextTabId === 'feedback') renderAuditTrail();
     }
 
     function updateNavbarActiveState(tabId) {
@@ -1264,6 +1367,50 @@
       }
     }
 
+    const LARGE_LOG_BYTES = 200 * 1024 * 1024;
+    const MAX_RETAINED_LOG_LINES = 100000;
+    const MAX_RAW_LOG_LINES = 20000000;
+
+    async function readLogLinesIncrementally(file, onLine, onProgress) {
+      if (!file.stream) throw new Error('Streaming file uploads are not supported by this browser.');
+
+      const reader = file.stream().getReader();
+      const decoder = new TextDecoder('utf-8');
+      let pending = '';
+      let lineNumber = 0;
+      let bytesRead = 0;
+
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          bytesRead += value.byteLength;
+          pending += decoder.decode(value, { stream: true });
+
+          const lines = pending.split(/\r?\n/);
+          pending = lines.pop() || '';
+          for (const line of lines) {
+            lineNumber++;
+            onLine(line, lineNumber);
+          }
+
+          onProgress?.(file.size ? Math.round((bytesRead / file.size) * 100) : 0);
+          if (lineNumber % 10000 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+        }
+
+        pending += decoder.decode();
+        if (pending) {
+          lineNumber++;
+          onLine(pending, lineNumber);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+
+      onProgress?.(100);
+      return lineNumber;
+    }
+
     function isPureEbcdic(bytes) {
       if (!bytes || bytes.length === 0) return false;
       const sampleSize = Math.min(bytes.length, 4096);
@@ -1326,8 +1473,17 @@
             treeContainer.innerHTML = `<div class="text-amber-500 p-6 text-center text-xs"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Analyzing &amp; tokenizing ${escapeHtml(file.name)}...</div>`;
           }
 
-          const buffer = await file.arrayBuffer();
-          nsdRawContent = decodeFileBuffer(buffer);
+          if (file.size >= LARGE_LOG_BYTES) {
+            const retainedLines = [];
+            const totalLines = await readLogLinesIncrementally(file, (line) => {
+              if (retainedLines.length < MAX_RETAINED_LOG_LINES) retainedLines.push(line);
+            });
+            nsdRawContent = retainedLines.join('\n');
+            showToast(`Large NSD streamed safely. Showing the first ${MAX_RETAINED_LOG_LINES.toLocaleString()} of ${totalLines.toLocaleString()} lines.`, 'warning');
+          } else {
+            const buffer = await file.arrayBuffer();
+            nsdRawContent = decodeFileBuffer(buffer);
+          }
 
           parsedNsdStructure = buildIntelligentNsdStructure(nsdRawContent, file.name);
           renderIntelligentNsdTree(parsedNsdStructure);
@@ -1343,8 +1499,17 @@
           if (fileNameDisplay) fileNameDisplay.textContent = `${files.length} NSD Files Selected`;
 
           for (const file of files) {
-            const buffer = await file.arrayBuffer();
-            const text = decodeFileBuffer(buffer);
+            let text;
+            if (file.size >= LARGE_LOG_BYTES) {
+              const retainedLines = [];
+              await readLogLinesIncrementally(file, (line) => {
+                if (retainedLines.length < MAX_RETAINED_LOG_LINES) retainedLines.push(line);
+              });
+              text = retainedLines.join('\n');
+            } else {
+              const buffer = await file.arrayBuffer();
+              text = decodeFileBuffer(buffer);
+            }
             const diag = extractSingleNsdCrashReport(text, file.name);
             multiNsdBatchData.push(diag);
           }
@@ -1896,7 +2061,7 @@
 
               curTh = {
                 id: `th-${idCounter++}`,
-                title: isFatal ? `ðŸš¨ ${cleanTitle}` : cleanTitle,
+                title: isFatal ? `FATAL: ${cleanTitle}` : cleanTitle,
                 fullTitle: l.trim(),
                 lines: [l],
                 children: [],
@@ -2005,7 +2170,7 @@
 
         crashChildren.push({
           id: `diag-mm-os`,
-          title: `ðŸ“¡ MM/OS Structure Information${hangDesc}`,
+          title: `MM/OS Structure Information${hangDesc}`,
           fullTitle: `MM/OS Structure Information & Static Hang Analysis`,
           lines: summaryLines,
           badge: hangInfo ? 'STATICHANG' : 'MM/OS INFO',
@@ -2047,7 +2212,7 @@
 
       categories.push({
         id: `cat-crash`,
-        title: fatalThreadInfo || aixLinuxHangDetected ? `ðŸš¨ Crash & Fatal Panic Diagnostics` : `â„¹ï¸ Diagnostic & Environment Overview`,
+        title: fatalThreadInfo || aixLinuxHangDetected ? `Crash & Fatal Panic Diagnostics` : `Diagnostic & Environment Overview`,
         fullTitle: `Crash Diagnostics & Fatal Call Stacks`,
         children: crashChildren,
         lines: crashChildren[0].lines,
@@ -2060,7 +2225,7 @@
         const totalThreads = processes.reduce((acc, p) => acc + p.children.length, 0);
         categories.push({
           id: `cat-processes`,
-          title: `ðŸ§µ Call Stacks & Processes`,
+          title: `Call Stacks & Processes`,
           fullTitle: `Call Stacks by Domino Process (${processes.length} processes, ${totalThreads} threads)`,
           children: processes.map(p => ({
             id: p.id,
@@ -2094,7 +2259,7 @@
       if (memSections.length > 0) {
         categories.push({
           id: `cat-memory`,
-          title: `ðŸ’¾ Memory & Semaphores`,
+          title: `Memory & Semaphores`,
           fullTitle: `Memory Dumps, Buffer Pools, mm/os & Semaphore Contention`,
           children: memSections.map(s => ({
             id: s.id,
@@ -2117,7 +2282,7 @@
       if (dominoSections.length > 0) {
         categories.push({
           id: `cat-domino`,
-          title: `âš™ï¸ Domino Server & Notes.ini`,
+          title: `Domino Server & Notes.ini`,
           fullTitle: `Domino Server Configuration, Notes.ini & Environment`,
           children: dominoSections.map(s => ({
             id: s.id,
@@ -2140,7 +2305,7 @@
       if (osSections.length > 0) {
         categories.push({
           id: `cat-os`,
-          title: `ðŸ–¥ï¸ Operating System & Hardware`,
+          title: `Operating System & Hardware`,
           fullTitle: `Operating System, Hardware, Disk & Network Metrics`,
           children: osSections.map(s => ({
             id: s.id,
@@ -2158,7 +2323,7 @@
 
       categories.push({
         id: `cat-raw`,
-        title: `ðŸ“‚ All Raw Sections (${rawSections.length})`,
+        title: `All Raw Sections (${rawSections.length})`,
         fullTitle: `Sequential Linear Dump (${rawSections.length} raw sections, 100% unedited)`,
         children: rawSections.map(s => ({
           id: `raw-${s.id}`,
@@ -2461,8 +2626,8 @@
 
       const secretRootNode = {
         id: 'node-secret-nsf-audit',
-        title: `âœ¨ Secret Audit: Databases & Threads (*.nsf)`,
-        fullTitle: `âœ¨ Secret Audit: All Databases & Correlated Threads (${allDbs.length} Databases)`,
+        title: `Secret Audit: Databases & Threads (*.nsf)`,
+        fullTitle: `Secret Audit: All Databases & Correlated Threads (${allDbs.length} Databases)`,
         lines: reportLines,
         badge: `${allDbs.length} DBs`,
         badgeColor: 'bg-emerald-600 text-white font-bold',
@@ -2498,7 +2663,7 @@
             expanded: false,
             children: threadList.map((t, tIdx) => ({
               id: `sec-db-${idx}-th-${tIdx}`,
-              title: `${t.task} [${t.tid}] ${t.isFatal ? 'ðŸš¨ FATAL' : ''}`,
+              title: `${t.task} [${t.tid}] ${t.isFatal ? 'FATAL' : ''}`,
               fullTitle: `${db.canonicalPath} -> Thread ${t.tid} (${t.task})`,
               lines: [
                 `===================================================================`,
@@ -2804,7 +2969,7 @@
       });
     }
 
-    function analyzeSemLog() {
+    async function analyzeSemLog() {
       const fileInput = document.getElementById('sem-logFile');
       const tzSelect = document.getElementById('sem-targetTimezone');
       const statusDiv = document.getElementById('sem-status');
@@ -2819,10 +2984,18 @@
       if (statusDiv) statusDiv.innerHTML = `<span class="text-amber-500"><i class="fa-solid fa-spinner fa-spin mr-1"></i> Converting timestamps and calculating semaphore contention...</span>`;
       resultsDiv?.classList.add('hidden');
 
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        try {
-          const content = e.target.result;
+      try {
+          let content;
+          let totalLines = 0;
+          if (file.size >= LARGE_LOG_BYTES) {
+            const retainedLines = [];
+            totalLines = await readLogLinesIncrementally(file, (line) => {
+              if (retainedLines.length < MAX_RETAINED_LOG_LINES) retainedLines.push(line);
+            });
+            content = retainedLines.join('\n');
+          } else {
+            content = await file.text();
+          }
           const tz = tzSelect?.value || 'UTC';
 
           // Step 1: Detect and Convert TIMEDATE DWORDs
@@ -2838,16 +3011,13 @@
 
           if (statusDiv) statusDiv.innerHTML = `<span class="text-emerald-600 dark:text-emerald-400 font-semibold"><i class="fa-solid fa-circle-check mr-1"></i>Analysis complete! Found ${stats.parsedLines.toLocaleString()} wait events and ${Object.keys(stats.holders).length} lock holders.</span>`;
           updateMemoryStatusWidget();
-          showToast(`Semdebug analyzed: ${stats.parsedLines.toLocaleString()} wait events`, 'success');
-        } catch (err) {
-          if (statusDiv) statusDiv.textContent = `Error: ${err.message}`;
-          showToast(`Semdebug analysis error: ${err.message}`, 'error');
-        }
-      };
-      reader.onerror = () => {
-        if (statusDiv) statusDiv.textContent = 'Error reading semdebug file.';
-      };
-      reader.readAsText(file);
+          showToast(file.size >= LARGE_LOG_BYTES
+            ? `Large semdebug streamed safely. Analyzed the first ${MAX_RETAINED_LOG_LINES.toLocaleString()} of ${totalLines.toLocaleString()} lines.`
+            : `Semdebug analyzed: ${stats.parsedLines.toLocaleString()} wait events`, file.size >= LARGE_LOG_BYTES ? 'warning' : 'success');
+      } catch (err) {
+        if (statusDiv) statusDiv.textContent = `Error: ${err.message}`;
+        showToast(`Semdebug analysis error: ${err.message}`, 'error');
+      }
     }
 
     function preprocessSemLogWithAudit(content, timezone) {
@@ -3073,8 +3243,18 @@
       let textContent = '';
 
       if (nsdFileInput?.files && nsdFileInput.files[0]) {
-        const buffer = await nsdFileInput.files[0].arrayBuffer();
-        textContent = decodeFileBuffer(buffer);
+        const file = nsdFileInput.files[0];
+        if (file.size >= LARGE_LOG_BYTES) {
+          const retainedLines = [];
+          const totalLines = await readLogLinesIncrementally(file, (line) => {
+            if (retainedLines.length < MAX_RETAINED_LOG_LINES) retainedLines.push(line);
+          });
+          textContent = retainedLines.join('\n');
+          showToast(`Large NSD cross-reference streamed safely. Using the first ${MAX_RETAINED_LOG_LINES.toLocaleString()} of ${totalLines.toLocaleString()} lines.`, 'warning');
+        } else {
+          const buffer = await file.arrayBuffer();
+          textContent = decodeFileBuffer(buffer);
+        }
       } else if (nsdRawContent) {
         textContent = nsdRawContent;
       } else {
@@ -3174,17 +3354,30 @@
 
         progressCard?.classList.remove('hidden');
 
-        const buffer = await file.arrayBuffer();
-        consoleRawContent = decodeFileBuffer(buffer);
-        consoleRawLines = consoleRawContent.split(/\r?\n/);
+        let totalLines;
+        if (file.size >= LARGE_LOG_BYTES) {
+          consoleRawLines = [];
+          totalLines = await readLogLinesIncrementally(file, (line) => {
+            if (consoleRawLines.length < MAX_RAW_LOG_LINES) consoleRawLines.push(line);
+          }, (pct) => {
+            if (progressBar) progressBar.style.width = `${pct}%`;
+            if (progressPercent) progressPercent.textContent = `${pct}%`;
+          });
+          consoleRawContent = null;
+        } else {
+          const buffer = await file.arrayBuffer();
+          consoleRawContent = decodeFileBuffer(buffer);
+          consoleRawLines = consoleRawContent.split(/\r?\n/);
+          totalLines = consoleRawLines.length;
+        }
         consoleThreadsData = {};
 
-        const totalLines = consoleRawLines.length;
+        const linesToProcess = consoleRawLines.length;
         let chunkSize = 5000;
         let index = 0;
 
         function processChunk() {
-          const end = Math.min(index + chunkSize, totalLines);
+          const end = Math.min(index + chunkSize, linesToProcess);
           for (let i = index; i < end; i++) {
             const line = consoleRawLines[i];
             const m = line.match(/^(\[[0-9A-F]{4,}:[0-9A-F]{4,}-[0-9A-F]{4,}\]|\[\d{4,}:\d{3,}\])/i);
@@ -3195,11 +3388,13 @@
             }
           }
           index = end;
-          const pct = Math.round((index / totalLines) * 100);
-          if (progressBar) progressBar.style.width = `${pct}%`;
-          if (progressPercent) progressPercent.textContent = `${pct}%`;
+          const pct = linesToProcess ? Math.round((index / linesToProcess) * 100) : 100;
+          if (file.size < LARGE_LOG_BYTES) {
+            if (progressBar) progressBar.style.width = `${pct}%`;
+            if (progressPercent) progressPercent.textContent = `${pct}%`;
+          }
 
-          if (index < totalLines) {
+          if (index < linesToProcess) {
             setTimeout(processChunk, 0);
           } else {
             progressCard?.classList.add('hidden');
@@ -3207,7 +3402,9 @@
             renderConsoleRawWindow(0);
             updateMemoryStatusWidget();
             triggerConsoleAnalysis();
-            showToast(`Console Log Complete: ${totalLines.toLocaleString()} lines`, 'success');
+            showToast(file.size >= LARGE_LOG_BYTES
+              ? `Large console log streamed safely. Analyzed the first ${consoleRawLines.length.toLocaleString()} of ${totalLines.toLocaleString()} lines.`
+              : `Console Log Complete: ${totalLines.toLocaleString()} lines`, file.size >= LARGE_LOG_BYTES ? 'warning' : 'success');
           }
         }
         processChunk();
@@ -3250,6 +3447,14 @@
 
     function navigateConsoleWindow(offset) {
       renderConsoleRawWindow(consoleWindowStart + offset);
+    }
+
+    function moveConsoleWindowToStart() {
+      renderConsoleRawWindow(0);
+    }
+
+    function moveConsoleWindowToEnd() {
+      renderConsoleRawWindow(consoleRawLines.length - 1000);
     }
 
     function filterConsoleThreads() {
@@ -3641,10 +3846,9 @@
       for (let i = 0; i < fileList.length; i++) {
         const file = fileList[i];
         if (!primaryName) primaryName = file.name;
-        const buffer = await file.arrayBuffer();
-        
         if (file.name.endsWith('.zip') && typeof JSZip !== 'undefined') {
           try {
+            const buffer = await file.arrayBuffer();
             const zip = await JSZip.loadAsync(buffer);
             for (const zipFileName in zip.files) {
               if (!zip.files[zipFileName].dir && (zipFileName.endsWith('.tdump') || zipFileName.endsWith('.txt') || zipFileName.endsWith('.log') || zipFileName.endsWith('.dump'))) {
@@ -3656,7 +3860,17 @@
             showToast(`Error unpacking zip ${file.name}: ${e.message}`, 'error');
           }
         } else {
-          combinedText += `\n--- Thread Dump File: ${file.name} ---\n` + decodeFileBuffer(buffer);
+          if (file.size >= LARGE_FILE_BYTES) {
+            const sampledLines = [];
+            await streamFileLinesWithProgress(file, (line) => {
+              if (sampledLines.length < MAX_LARGE_FILE_VIEW_LINES) sampledLines.push(line);
+            });
+            combinedText += `\n--- Thread Dump File: ${file.name} (first ${MAX_LARGE_FILE_VIEW_LINES.toLocaleString()} lines) ---\n${sampledLines.join('\n')}`;
+            showToast(`Large thread dump streamed safely; analysis is limited to the first ${MAX_LARGE_FILE_VIEW_LINES.toLocaleString()} lines.`, 'warning');
+          } else {
+            const buffer = await file.arrayBuffer();
+            combinedText += `\n--- Thread Dump File: ${file.name} ---\n` + decodeFileBuffer(buffer);
+          }
         }
       }
 
@@ -4796,22 +5010,29 @@ Full thread dump OpenJDK 64-Bit Server VM (17.0.2+8 mixed mode, sharing):
         const file = e.target.files[0];
         if (!file) return;
 
-        const buffer = await file.arrayBuffer();
-        const text = decodeFileBuffer(buffer);
         const tz = tzSelect.value;
         const tiRegex = /ti="([0-9A-Fa-f]{8})-([0-9A-Fa-f]{8})"/i;
 
-        const converted = text.split('\n').map(line => {
+        const convertedLines = [];
+        const convertLine = (line) => {
+          if (convertedLines.length >= MAX_LARGE_FILE_VIEW_LINES) return;
           const m = line.match(tiRegex);
-          if (m) {
-            const dateStr = convertDominoTimedate(m[1], m[2], tz);
-            return line.replace(tiRegex, `[${dateStr}]`);
-          }
-          return line;
-        }).join('\n');
+          convertedLines.push(m ? line.replace(tiRegex, `[${convertDominoTimedate(m[1], m[2], tz)}]`) : line);
+        };
+        let totalLines;
+        if (file.size >= LARGE_FILE_BYTES) {
+          totalLines = await streamFileLinesWithProgress(file, convertLine);
+          showToast(`Large TIMEDATE log streamed safely; converted the first ${MAX_LARGE_FILE_VIEW_LINES.toLocaleString()} of ${totalLines.toLocaleString()} lines.`, 'warning');
+        } else {
+          const buffer = await file.arrayBuffer();
+          const text = decodeFileBuffer(buffer);
+          const lines = text.split('\n');
+          lines.forEach(convertLine);
+          totalLines = lines.length;
+        }
 
-        outputArea.value = converted;
-        showToast("TIMEDATE converted successfully", "success");
+        outputArea.value = convertedLines.join('\n');
+        if (file.size < LARGE_FILE_BYTES) showToast("TIMEDATE converted successfully", "success");
       });
 
       manualBtn?.addEventListener('click', () => {
