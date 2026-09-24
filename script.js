@@ -207,6 +207,7 @@
         document.documentElement.classList.add('dark');
       }
       initAiHiddenShortcut();
+      initNotepadShortcuts();
       initTimezones();
       initNSDAnalyzer();
       initSemdebugAnalyzer();
@@ -383,6 +384,142 @@
           openAiConfigModal();
         }
       });
+    }
+
+    function initNotepadShortcuts() {
+      window.addEventListener('keydown', (e) => {
+        const modal = document.getElementById('notepadModal');
+        if (!modal || modal.classList.contains('hidden') || !e.altKey || e.ctrlKey || e.metaKey) return;
+
+        const action = e.key.toLowerCase();
+        const actions = {
+          z: notepadUndo,
+          y: notepadRedo,
+          c: notepadCopy,
+          v: notepadPaste,
+          x: notepadCut,
+          s: saveNotepadDocument,
+          o: () => document.getElementById('notepadFileInput')?.click()
+        };
+
+        if (actions[action]) {
+          e.preventDefault();
+          actions[action]();
+        }
+      });
+    }
+
+    function getNotepadEditor() {
+      return document.getElementById('notepadEditor');
+    }
+
+    function openNotepad() {
+      const modal = document.getElementById('notepadModal');
+      const editor = getNotepadEditor();
+      if (!modal || !editor) return;
+      modal.classList.remove('hidden');
+      requestAnimationFrame(() => editor.focus());
+    }
+
+    function closeNotepad() {
+      document.getElementById('notepadModal')?.classList.add('hidden');
+    }
+
+    function notepadUndo() {
+      getNotepadEditor()?.focus();
+      document.execCommand('undo');
+    }
+
+    function notepadRedo() {
+      getNotepadEditor()?.focus();
+      document.execCommand('redo');
+    }
+
+    function notepadCopy() {
+      const editor = getNotepadEditor();
+      if (!editor) return;
+      const selectedText = editor.value.slice(editor.selectionStart, editor.selectionEnd);
+      if (!selectedText) {
+        showToast('Select text to copy', 'warning');
+        return;
+      }
+      copyTextToClipboard(selectedText, 'Note copied to clipboard');
+    }
+
+    async function notepadPaste() {
+      const editor = getNotepadEditor();
+      if (!editor) return;
+      editor.focus();
+      try {
+        const text = await navigator.clipboard.readText();
+        editor.setRangeText(text, editor.selectionStart, editor.selectionEnd, 'end');
+        showToast('Pasted into note', 'success');
+      } catch (_) {
+        showToast('Paste permission was not granted by the browser', 'warning');
+      }
+    }
+
+    function notepadCut() {
+      const editor = getNotepadEditor();
+      if (!editor) return;
+      editor.focus();
+      if (editor.selectionStart === editor.selectionEnd) {
+        showToast('Select text to cut', 'warning');
+        return;
+      }
+      if (document.execCommand('cut')) {
+        showToast('Note text cut', 'success');
+      } else {
+        showToast('Cut is not supported by this browser', 'warning');
+      }
+    }
+
+    async function saveNotepadDocument() {
+      const editor = getNotepadEditor();
+      if (!editor) return;
+      const fileName = 'domino-notes.txt';
+
+      if (window.showSaveFilePicker) {
+        try {
+          const handle = await window.showSaveFilePicker({
+            suggestedName: fileName,
+            types: [{ description: 'Text document', accept: { 'text/plain': ['.txt'] } }]
+          });
+          const writable = await handle.createWritable();
+          await writable.write(editor.value);
+          await writable.close();
+          showToast('Note saved successfully', 'success');
+          return;
+        } catch (error) {
+          if (error?.name === 'AbortError') return;
+        }
+      }
+
+      const blob = new Blob([editor.value], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      showToast(`Note saved as ${fileName}`, 'success');
+    }
+
+    function openNotepadDocument(event) {
+      const file = event.target.files?.[0];
+      const editor = getNotepadEditor();
+      if (!file || !editor) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        editor.value = reader.result || '';
+        editor.focus();
+        showToast(`Opened ${file.name}`, 'success');
+      };
+      reader.onerror = () => showToast('Could not open that document', 'error');
+      reader.readAsText(file);
+      event.target.value = '';
     }
 
     function openAiConfigModal() {
@@ -5092,7 +5229,7 @@ Full thread dump OpenJDK 64-Bit Server VM (17.0.2+8 mixed mode, sharing):
         const blob = new Blob([outputArea.value], { type: 'text/plain' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = 'converted_ascii.txt';
+        a.download = 'converted_' + fileInput.files[0].name + '_ascii.txt';
         a.click();
       });
     }

@@ -59,6 +59,19 @@
     .tree-children.expanded { display: block; }
     .search-highlight { background-color: #fde047; color: #000; border-radius: 2px; padding: 0 2px; }
 
+    .notepad-launcher { box-shadow: 0 12px 30px rgba(15, 23, 42, 0.25); }
+    .notepad-action {
+      width: 2rem; height: 2rem; display: inline-flex; align-items: center; justify-content: center;
+      border-radius: 0.5rem; color: #64748b; transition: background-color 0.15s ease, color 0.15s ease;
+    }
+    .notepad-action:hover { background-color: #f1f5f9; color: #d97706; }
+    .dark .notepad-action { color: #94a3b8; }
+    .dark .notepad-action:hover { background-color: #334155; color: #fbbf24; }
+    .notepad-editor { min-height: 18rem; resize: vertical; }
+    @media (max-width: 640px) {
+      .notepad-editor { min-height: 14rem; }
+    }
+
     .file-drop-zone {
       position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
       width: 100%; padding: 1.75rem; border-radius: 1rem; cursor: pointer; border: 2px dashed #cbd5e1;
@@ -223,7 +236,12 @@
   </header>
 
   <!-- Toast Container -->
-  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col space-y-2 pointer-events-none"></div>
+  <div id="toastContainer" class="fixed bottom-24 right-5 z-50 flex flex-col space-y-2 pointer-events-none"></div>
+
+  <!-- Global Notepad Launcher -->
+  <button id="notepadLauncher" onclick="openNotepad()" class="notepad-launcher fixed bottom-5 right-5 z-40 w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-amber-600 hover:bg-amber-700 text-white flex items-center justify-center transition-transform hover:scale-105 focus:outline-none focus:ring-4 focus:ring-amber-300 dark:focus:ring-amber-900" title="Open notepad" aria-label="Open notepad">
+    <i class="fa-solid fa-notes-medical text-lg sm:text-xl"></i>
+  </button>
 
   <!-- Main Workspace -->
   <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full min-w-0">
@@ -1479,6 +1497,49 @@
     </section>
 
   </main>
+
+  <!-- MODAL: Global Notepad -->
+  <div id="notepadModal" class="fixed inset-0 z-50 overflow-y-auto hidden" role="dialog" aria-modal="true" aria-labelledby="notepadTitle">
+    <div class="fixed inset-0 bg-slate-950/60 backdrop-blur-sm" onclick="closeNotepad()"></div>
+    <div class="flex min-h-full items-end sm:items-center justify-center p-3 sm:p-6">
+      <div class="relative bg-white dark:bg-slate-800 rounded-2xl border border-amber-200 dark:border-slate-700 shadow-2xl w-full max-w-2xl p-4 sm:p-5 space-y-4 text-slate-800 dark:text-slate-100 z-10">
+        <div class="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-3">
+          <div class="flex items-center space-x-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <i class="fa-solid fa-notes-medical"></i>
+            </div>
+            <div class="min-w-0">
+              <h2 id="notepadTitle" class="font-bold text-sm text-slate-900 dark:text-white">Quick Notepad</h2>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">Your notes stay in this browser until you save or open a document.</p>
+            </div>
+          </div>
+          <button onclick="closeNotepad()" class="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg transition" title="Close notepad" aria-label="Close notepad">
+            <i class="fa-solid fa-xmark text-lg"></i>
+          </button>
+        </div>
+
+        <textarea id="notepadEditor" class="notepad-editor w-full px-3 py-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-sm text-slate-800 dark:text-slate-100 font-mono leading-relaxed focus:outline-none focus:ring-2 focus:ring-amber-500" placeholder="Write a note..." spellcheck="true" aria-label="Notepad text"></textarea>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button onclick="notepadUndo()" class="notepad-action" title="Undo (Alt+Z)" aria-label="Undo"><i class="fa-solid fa-rotate-left"></i></button>
+          <button onclick="notepadRedo()" class="notepad-action" title="Redo (Alt+Y)" aria-label="Redo"><i class="fa-solid fa-rotate-right"></i></button>
+          <span class="w-px h-5 bg-slate-200 dark:bg-slate-700 mx-1"></span>
+          <button onclick="notepadCopy()" class="notepad-action" title="Copy (Alt+C)" aria-label="Copy"><i class="fa-solid fa-copy"></i></button>
+          <button onclick="notepadPaste()" class="notepad-action" title="Paste (Alt+V)" aria-label="Paste"><i class="fa-solid fa-paste"></i></button>
+          <button onclick="notepadCut()" class="notepad-action" title="Cut (Alt+X)" aria-label="Cut"><i class="fa-solid fa-scissors"></i></button>
+          <span class="w-px h-5 bg-slate-200 dark:bg-slate-700 mx-1"></span>
+          <button onclick="saveNotepadDocument()" class="flex items-center space-x-1.5 px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition" title="Save to your document folder (Alt+S)">
+            <i class="fa-solid fa-download"></i><span>Save</span>
+          </button>
+          <button onclick="document.getElementById('notepadFileInput').click()" class="flex items-center space-x-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold transition" title="Open a local document (Alt+O)">
+            <i class="fa-solid fa-folder-open"></i><span>Open</span>
+          </button>
+          <input id="notepadFileInput" type="file" accept=".txt,.md,.log,.csv,.json,.xml,.html,.css,.js" class="hidden" onchange="openNotepadDocument(event)">
+        </div>
+        <div class="text-[10px] text-slate-400 dark:text-slate-500 font-mono">Alt+Z undo &bull; Alt+Y redo &bull; Alt+C copy &bull; Alt+V paste &bull; Alt+X cut &bull; Alt+S save &bull; Alt+O open</div>
+      </div>
+    </div>
+  </div>
 
   <!-- MODAL: Local GGUF AI Engine Configurator (Ctrl+T) -->
   <div id="aiSettingsModal" class="fixed inset-0 z-50 overflow-y-auto hidden" role="dialog" aria-modal="true">
