@@ -32,6 +32,7 @@
     const AUDIT_MAX_EVENTS = 10000;
     let auditUser = null;
     let auditTrail = [];
+    let auditFileHandle = null;
 
     function createAuditId() {
       return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -47,10 +48,14 @@
       }
 
       if (!auditUser || !auditUser.userId) {
-        auditUser = { userId: createAuditId(), displayName: 'Anonymous user', createdAt: new Date().toISOString() };
+        auditUser = { userId: createAuditId(), displayName: '', createdAt: new Date().toISOString() };
         persistAuditUser();
       }
 
+      if (!auditUser.displayName || auditUser.displayName === 'Anonymous user') {
+        auditUser.displayName = window.DDS_CURRENT_USER || 'Local browser user';
+        persistAuditUser();
+      }
       recordAuditEvent('app_access', 'application', { path: window.location.pathname });
       document.addEventListener('change', (event) => {
         const input = event.target;
@@ -69,6 +74,71 @@
 
     function persistAuditTrail() {
       try { localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(auditTrail.slice(-AUDIT_MAX_EVENTS))); } catch (_) {}
+      syncAuditJsonFile();
+    }
+
+    function getAuditJsonPayload() {
+      return JSON.stringify({ user: auditUser, events: auditTrail }, null, 2);
+    }
+
+    async function syncAuditJsonFile() {
+      if (!auditFileHandle) return;
+      try {
+        const writable = await auditFileHandle.createWritable();
+        await writable.write(getAuditJsonPayload());
+        await writable.close();
+        setAuditFileStatus('audit.json connected and synchronized');
+      } catch (_) {
+        auditFileHandle = null;
+        setAuditFileStatus('audit.json disconnected; local browser storage is still active');
+      }
+    }
+
+    function setAuditFileStatus(message) {
+      const status = document.getElementById('audit-file-status');
+      if (status) status.textContent = message;
+    }
+
+    async function connectAuditJsonFile() {
+      if (!window.showSaveFilePicker) {
+        setAuditFileStatus('Direct file sync is unavailable in this browser; use Download audit.json');
+        return;
+      }
+
+      try {
+        auditFileHandle = await window.showSaveFilePicker({
+          suggestedName: 'audit.json',
+          types: [{ description: 'Audit JSON', accept: { 'application/json': ['.json'] } }]
+        });
+        await syncAuditJsonFile();
+        recordAuditEvent('audit_file_connected', 'audit_trail', { fileName: 'audit.json' });
+      } catch (error) {
+        if (error?.name !== 'AbortError') setAuditFileStatus('Could not connect audit.json');
+      }
+    }
+
+    async function importAuditJson(event) {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file) return;
+
+      try {
+        const imported = JSON.parse(await file.text());
+        const importedEvents = Array.isArray(imported) ? imported : imported.events;
+        if (!Array.isArray(importedEvents)) throw new Error('Missing events array');
+
+        const byId = new Map([...auditTrail, ...importedEvents].filter(item => item?.eventId).map(item => [item.eventId, item]));
+        auditTrail = [...byId.values()].slice(-AUDIT_MAX_EVENTS);
+        if ((!auditUser.displayName || auditUser.displayName === 'Anonymous user') && imported.user?.displayName) {
+          auditUser.displayName = String(imported.user.displayName).trim().slice(0, 100);
+          persistAuditUser();
+        }
+        persistAuditTrail();
+        renderAuditTrail();
+        setAuditFileStatus(`Imported ${importedEvents.length.toLocaleString()} events from ${file.name}`);
+      } catch (_) {
+        setAuditFileStatus('Invalid audit JSON file');
+      }
     }
 
     function recordAuditEvent(eventType, tool, details = {}) {
@@ -95,6 +165,7 @@
       renderAuditTrail();
     }
 
+
     function renderAuditTrail() {
       const identity = document.getElementById('audit-user-id');
       const nameInput = document.getElementById('audit-user-name');
@@ -106,15 +177,16 @@
       count.textContent = `${auditTrail.length.toLocaleString()} events`;
       list.innerHTML = auditTrail.slice().reverse().slice(0, 100).map(event => {
         const detail = event.details?.fileName ? ` - ${event.details.fileName}` : '';
-        return `<li class="px-3 py-2 border-b border-slate-200 dark:border-slate-700"><div class="flex justify-between gap-3"><span class="font-semibold">${escapeHtml(event.eventType)}</span><time class="text-slate-400">${escapeHtml(new Date(event.timestamp).toLocaleString())}</time></div><div class="text-slate-500 dark:text-slate-400">${escapeHtml(event.tool)}${escapeHtml(detail)}</div></li>`;
+        const actor = event.userName || auditUser?.displayName || 'Anonymous user';
+        return `<li class="px-3 py-2 border-b border-slate-200 dark:border-slate-700"><div class="flex justify-between gap-3"><span class="font-semibold">${escapeHtml(event.eventType)}</span><time class="text-slate-400">${escapeHtml(new Date(event.timestamp).toLocaleString())}</time></div><div class="text-slate-500 dark:text-slate-400">${escapeHtml(event.tool)}${escapeHtml(detail)}</div><div class="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500"><i class="fa-solid fa-user mr-1"></i>By ${escapeHtml(actor)}</div></li>`;
       }).join('') || '<li class="p-4 text-center text-slate-400">No audit events recorded.</li>';
     }
 
     function downloadAuditTrail() {
-      const blob = new Blob([JSON.stringify({ user: auditUser, events: auditTrail }, null, 2)], { type: 'application/json' });
+      const blob = new Blob([getAuditJsonPayload()], { type: 'application/json' });
       const link = document.createElement('a');
       link.href = URL.createObjectURL(blob);
-      link.download = `dds-audit-trail-${new Date().toISOString().slice(0, 10)}.json`;
+      link.download = 'audit.json';
       link.click();
       URL.revokeObjectURL(link.href);
       recordAuditEvent('audit_exported', 'audit_trail');
@@ -129,9 +201,12 @@
 
     // Intelligent HTTP Thread State
     let rawHttpThreads = [];
+    let rawHttpThreadDump = '';
     let parsedThreadAnalysis = null;
     let currentThreadFilterState = 'ALL';
     let activeThreadDrawerItem = null;
+    const MAX_THREAD_DUMP_LINES = 20000000;
+    const MAX_THREAD_DUMP_THREADS = 20000000;
 
     let currentHarData = null;
     let activeHarDrawerEntry = null;
@@ -350,14 +425,18 @@
           break;
 
         case 'threads':
-          if (rawHttpThreads && rawHttpThreads.length > 0) {
-            rawHttpThreads = [];
-            parsedThreadAnalysis = null;
-            document.getElementById('threadsWorkspace')?.classList.add('hidden');
-            document.getElementById('threadsDropZone')?.classList.remove('hidden');
-            const thBody = document.getElementById('threadsTableBody');
-            if (thBody) thBody.innerHTML = '';
-          }
+          rawHttpThreads = [];
+          rawHttpThreadDump = '';
+          parsedThreadAnalysis = null;
+          document.getElementById('threadsWorkspace')?.classList.add('hidden');
+          document.getElementById('threadsDropZone')?.classList.remove('hidden');
+          document.getElementById('threadsProgressCard')?.classList.add('hidden');
+          const threadInput = document.getElementById('threadsFileInput');
+          if (threadInput) threadInput.value = '';
+          document.getElementById('thRawDumpReference').textContent = 'No thread dump loaded.';
+          document.getElementById('thRawDumpLineCount').textContent = '0 lines';
+          const thBody = document.getElementById('threadsTableBody');
+          if (thBody) thBody.innerHTML = '';
           break;
 
         case 'har':
@@ -1507,8 +1586,10 @@
     const LARGE_LOG_BYTES = 200 * 1024 * 1024;
     const MAX_RETAINED_LOG_LINES = 100000;
     const MAX_RAW_LOG_LINES = 20000000;
+    const LARGE_FILE_BYTES = LARGE_LOG_BYTES;
+    const MAX_LARGE_FILE_VIEW_LINES = MAX_RETAINED_LOG_LINES;
 
-    async function readLogLinesIncrementally(file, onLine, onProgress) {
+    async function readLogLinesIncrementally(file, onLine, onProgress, maxLines = 0) {
       if (!file.stream) throw new Error('Streaming file uploads are not supported by this browser.');
 
       const reader = file.stream().getReader();
@@ -1516,23 +1597,30 @@
       let pending = '';
       let lineNumber = 0;
       let bytesRead = 0;
+      let chunkNumber = 0;
 
       try {
         while (true) {
           const { value, done } = await reader.read();
           if (done) break;
+          chunkNumber++;
           bytesRead += value.byteLength;
           pending += decoder.decode(value, { stream: true });
 
           const lines = pending.split(/\r?\n/);
           pending = lines.pop() || '';
           for (const line of lines) {
+            if (maxLines > 0 && lineNumber >= maxLines) break;
             lineNumber++;
             onLine(line, lineNumber);
           }
 
           onProgress?.(file.size ? Math.round((bytesRead / file.size) * 100) : 0);
-          if (lineNumber % 10000 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+          if (maxLines > 0 && lineNumber >= maxLines) {
+            reader.cancel();
+            break;
+          }
+          if (chunkNumber % 4 === 0) await new Promise(resolve => setTimeout(resolve, 0));
         }
 
         pending += decoder.decode();
@@ -1546,6 +1634,10 @@
 
       onProgress?.(100);
       return lineNumber;
+    }
+
+    function streamFileLinesWithProgress(file, onLine, onProgress, maxLines = 0) {
+      return readLogLinesIncrementally(file, onLine, onProgress, maxLines);
     }
 
     function isPureEbcdic(bytes) {
@@ -3971,9 +4063,29 @@
     }
 
     function handleThreadsFileSelect(event) {
-      const files = event.target.files;
-      if (files && files.length > 0) processThreadsFilesBatch(files);
+      const files = Array.from(event.target.files || []);
+      if (files && files.length > 0) {
+        document.getElementById('threadsDropZone')?.classList.add('hidden');
+        setThreadsProgress('Preparing thread dump upload...', 2);
+        processThreadsFilesBatch(files);
+      }
       event.target.value = '';
+    }
+
+    function setThreadsProgress(status, percent) {
+      const card = document.getElementById('threadsProgressCard');
+      const label = document.getElementById('threadsProgressStatus');
+      const value = document.getElementById('threadsProgressPercent');
+      const bar = document.getElementById('threadsProgressBar');
+      if (!card || !label || !value || !bar) return;
+      card.classList.remove('hidden');
+      label.textContent = status;
+      value.textContent = `${Math.max(0, Math.min(100, Math.round(percent)))}%`;
+      bar.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+    }
+
+    function hideThreadsProgress() {
+      document.getElementById('threadsProgressCard')?.classList.add('hidden');
     }
 
     async function processThreadsFilesBatch(fileList) {
@@ -3983,12 +4095,16 @@
       for (let i = 0; i < fileList.length; i++) {
         const file = fileList[i];
         if (!primaryName) primaryName = file.name;
-        if (file.name.endsWith('.zip') && typeof JSZip !== 'undefined') {
+        const fileStart = (i / fileList.length) * 80;
+        const fileSpan = 80 / fileList.length;
+        setThreadsProgress(`Reading ${file.name} (${i + 1}/${fileList.length})...`, fileStart);
+        if (file.name.toLowerCase().endsWith('.zip') && typeof JSZip !== 'undefined') {
           try {
             const buffer = await file.arrayBuffer();
             const zip = await JSZip.loadAsync(buffer);
             for (const zipFileName in zip.files) {
-              if (!zip.files[zipFileName].dir && (zipFileName.endsWith('.tdump') || zipFileName.endsWith('.txt') || zipFileName.endsWith('.log') || zipFileName.endsWith('.dump'))) {
+              const lowerZipFileName = zipFileName.toLowerCase();
+              if (!zip.files[zipFileName].dir && (lowerZipFileName.endsWith('.tdump') || lowerZipFileName.endsWith('.txt') || lowerZipFileName.endsWith('.log') || lowerZipFileName.endsWith('.dump'))) {
                 const zipContent = await zip.files[zipFileName].async('string');
                 combinedText += `\n--- Thread Dump File: ${zipFileName} ---\n` + zipContent;
               }
@@ -4000,28 +4116,50 @@
           if (file.size >= LARGE_FILE_BYTES) {
             const sampledLines = [];
             await streamFileLinesWithProgress(file, (line) => {
-              if (sampledLines.length < MAX_LARGE_FILE_VIEW_LINES) sampledLines.push(line);
-            });
-            combinedText += `\n--- Thread Dump File: ${file.name} (first ${MAX_LARGE_FILE_VIEW_LINES.toLocaleString()} lines) ---\n${sampledLines.join('\n')}`;
-            showToast(`Large thread dump streamed safely; analysis is limited to the first ${MAX_LARGE_FILE_VIEW_LINES.toLocaleString()} lines.`, 'warning');
+              if (sampledLines.length < MAX_THREAD_DUMP_LINES) sampledLines.push(line);
+            }, (progress) => {
+              setThreadsProgress(`Reading ${file.name} (${Math.round(progress)}%)`, fileStart + (progress * fileSpan / 100));
+            }, MAX_THREAD_DUMP_LINES);
+            combinedText += `\n--- Thread Dump File: ${file.name} (first ${MAX_THREAD_DUMP_LINES.toLocaleString()} lines) ---\n${sampledLines.join('\n')}`;
+            showToast(`Large thread dump streamed safely; analysis is limited to the first ${MAX_THREAD_DUMP_LINES.toLocaleString()} lines.`, 'warning');
+            setThreadsProgress(`Read limit reached; preparing ${file.name} for analysis...`, fileStart + (fileSpan * 0.85));
           } else {
+            setThreadsProgress(`Loading ${file.name}...`, fileStart + (fileSpan * 0.2));
             const buffer = await file.arrayBuffer();
+            setThreadsProgress(`Decoding ${file.name}...`, fileStart + (fileSpan * 0.7));
             combinedText += `\n--- Thread Dump File: ${file.name} ---\n` + decodeFileBuffer(buffer);
           }
         }
+        setThreadsProgress(`Loaded ${file.name}`, fileStart + fileSpan);
       }
 
       if (!combinedText.trim()) {
+        document.getElementById('threadsDropZone')?.classList.remove('hidden');
+        hideThreadsProgress();
         showToast('No readable thread dumps found in selected file(s).', 'warning');
         return;
       }
 
-      analyzeThreadDumpText(combinedText, fileList.length > 1 ? `${fileList.length} Thread Dump Files` : primaryName);
+      const selectedFileNames = Array.from(fileList).map(file => file.name);
+      const sourceTitle = selectedFileNames.length > 1
+        ? `Multiple files selected: ${selectedFileNames.join(', ')}`
+        : selectedFileNames[0] || primaryName;
+      setThreadsProgress('Analyzing thread states, locks, and deadlocks...', 90);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      analyzeThreadDumpText(combinedText, sourceTitle);
+      setThreadsProgress('Analysis complete', 100);
+      await new Promise(resolve => setTimeout(resolve, 250));
+      hideThreadsProgress();
     }
 
     function analyzeThreadDumpText(rawText, sourceTitle) {
       document.getElementById('threadsDropZone').classList.add('hidden');
       document.getElementById('threadsWorkspace').classList.remove('hidden');
+      rawHttpThreadDump = rawText;
+      const rawReference = document.getElementById('thRawDumpReference');
+      if (rawReference) rawReference.textContent = rawText;
+      const rawLineCount = document.getElementById('thRawDumpLineCount');
+      if (rawLineCount) rawLineCount.textContent = `${rawText.split(/\r?\n/).length.toLocaleString()} lines`;
 
       const analysis = parseAndDiagnoseThreadDumps(rawText, sourceTitle);
       parsedThreadAnalysis = analysis;
@@ -4061,7 +4199,17 @@
     }
 
     function parseAndDiagnoseThreadDumps(fullText, sourceTitle) {
-      const rawBlocks = fullText.split(/(?=\n"(?:[^"]+)"\s+(?:#[0-9]+|\bdaemon\b|prio=|\bos_prio=))|(?=\n3XMTHREADINFO\s+)|(?=\nThread\s+\[[0-9A-Fa-f:\s\-]+\])/g);
+      const normalizedText = String(fullText || '').replace(/\r\n?/g, '\n');
+      const threadHeaderPattern = /(?:^|\n)(?=[ \t]*(?:"[^"]+"\s+(?:#\d+|\bdaemon\b|prio=|os_prio=|tid=)|3XMTHREADINFO\d*\s+|Thread\s+\[[^\]]+\]|<@@@\s*Thread\s+[^>]+@>|\[ACTIVE\]\s+ExecuteThread\s*:|"[^"\n]+"\s+Id=\d+))/g;
+      const headerPositions = [];
+      let headerMatch;
+      while ((headerMatch = threadHeaderPattern.exec(normalizedText)) !== null) {
+        const headerOffset = headerMatch[0].startsWith('\n') ? headerMatch.index + 1 : headerMatch.index;
+        headerPositions.push(headerOffset);
+      }
+      const rawBlocks = headerPositions.length > 0
+        ? headerPositions.map((start, index) => normalizedText.slice(start, headerPositions[index + 1] || normalizedText.length))
+        : [];
       const threads = [];
       const threadMapByName = new Map();
       const threadMapById = new Map();
@@ -4074,6 +4222,7 @@
       let globalCounter = 1;
 
       for (let b = 0; b < rawBlocks.length; b++) {
+        if (threads.length >= MAX_THREAD_DUMP_THREADS) break;
         const block = rawBlocks[b].trim();
         if (!block) continue;
 
@@ -4088,8 +4237,10 @@
         let category = 'Application';
 
         const hsMatch = block.match(/^"([^"]+)"\s*(?:#(\d+))?\s*(\bdaemon\b)?.*?(?:prio=(\d+))?.*?(?:tid=(0x[0-9a-f]+|\d+))?.*?(?:nid=(0x[0-9a-f]+|\d+))?/i);
-        const j9Match = block.match(/^3XMTHREADINFO\s+"([^"]+)"\s+(?:J9VMThread:(0x[0-9a-f]+))?/i);
+        const j9Match = block.match(/^3XMTHREADINFO\d*\s+"([^"]+)"\s+(?:J9VMThread:(0x[0-9a-f]+))?/i);
         const dominoMatch = block.match(/^(?:Thread\s+\[([^\]]+)\]|<@@@\s*Thread\s+([^>]+)@>)/i);
+        const weblogicMatch = block.match(/^\[ACTIVE\]\s+ExecuteThread\s*:\s*'([^']+)'/i);
+        const idHeaderMatch = block.match(/^"([^"]+)"\s+Id=(\d+)/i);
 
         if (hsMatch) {
           threadName = hsMatch[1];
@@ -4102,15 +4253,17 @@
           tid = j9Match[2] || '';
         } else if (dominoMatch) {
           threadName = (dominoMatch[1] || dominoMatch[2]).trim();
+        } else if (weblogicMatch) {
+          threadName = `ExecuteThread: ${weblogicMatch[1]}`;
+        } else if (idHeaderMatch) {
+          threadName = idHeaderMatch[1];
+          tid = idHeaderMatch[2];
         } else {
-          const genericLine = block.split('\n')[0] || '';
-          const quoteMatch = genericLine.match(/"([^"]+)"/);
-          if (quoteMatch) threadName = quoteMatch[1];
-          else continue;
+          continue;
         }
 
         const stateMatch = block.match(/java\.lang\.Thread\.State:\s*([A-Z_]+)/i) || 
-                           block.match(/State:([A-Z_]+)/i) ||
+                           block.match(/State:\s*([A-Z_]+)/i) ||
                            block.match(/ThreadStatus:\s*([A-Z_]+)/i);
 
         if (stateMatch) {
@@ -4603,11 +4756,16 @@
 
     function resetThreadsAnalyzer() {
       rawHttpThreads = [];
+      rawHttpThreadDump = '';
       parsedThreadAnalysis = null;
       document.getElementById('threadsWorkspace').classList.add('hidden');
       document.getElementById('threadsDropZone').classList.remove('hidden');
       document.getElementById('threadsFileInput').value = '';
       closeThreadsDrawer();
+    }
+
+    function copyRawThreadDumpReference() {
+      if (rawHttpThreadDump) copyTextToClipboard(rawHttpThreadDump, 'Raw thread dump reference copied');
     }
 
     function generateThreadRemediationReportText(analysis) {
@@ -4642,6 +4800,48 @@
           report.push(`- ${analysis.ioStalledCount} threads are stalled in socketRead0 / JDBC driver waits.`);
           report.push("- AI Diagnostic Advice: Backend microservices or remote databases are exhibiting high tail latency (>1500ms).");
         }
+
+        report.push("\n[AI EVIDENCE-BASED RUNTIME PROFILE]");
+        report.push(`- Examined ${analysis.threads.length.toLocaleString()} parsed threads from ${rawHttpThreadDump ? rawHttpThreadDump.split(/\r?\n/).length.toLocaleString() : 'the loaded'} source lines.`);
+        report.push(`- State distribution: RUNNABLE=${analysis.threads.filter(t => t.state === 'RUNNABLE').length}, BLOCKED=${analysis.threads.filter(t => t.state === 'BLOCKED').length}, WAITING=${analysis.threads.filter(t => t.state === 'WAITING').length}, TIMED_WAITING=${analysis.threads.filter(t => t.state === 'TIMED_WAITING').length}, UNKNOWN=${analysis.threads.filter(t => t.state === 'UNKNOWN').length}.`);
+
+        report.push("\n[AI THREAD POOL UTILIZATION REVIEW]");
+        Object.entries(analysis.pools).sort((a, b) => b[1] - a[1]).forEach(([pool, count]) => {
+          const poolThreads = analysis.threads.filter(t => t.pool === pool);
+          const busy = poolThreads.filter(t => t.state === 'RUNNABLE' || t.state === 'BLOCKED').length;
+          const blocked = poolThreads.filter(t => t.state === 'BLOCKED' || t.blockerThreadName).length;
+          const utilization = Math.round((busy / Math.max(1, count)) * 100);
+          report.push(`- ${pool}: ${count} threads, ${utilization}% busy, ${blocked} blocked, ${poolThreads.filter(t => t.isSocketIoWait || t.isDbWait).length} I/O/DB waits.`);
+          if (blocked > 0 && utilization > 80) report.push("  Risk: saturated worker capacity combined with monitor contention; prioritize lock waiters before increasing pool size.");
+        });
+
+        const hotFrames = {};
+        analysis.threads.forEach(thread => {
+          if (thread.topFrame && thread.topFrame !== 'Unknown execution context') hotFrames[thread.topFrame] = (hotFrames[thread.topFrame] || 0) + 1;
+        });
+        report.push("\n[AI STACK HOTSPOTS AND EXECUTION CONCENTRATION]");
+        Object.entries(hotFrames).sort((a, b) => b[1] - a[1]).slice(0, 10).forEach(([frame, count]) => {
+          report.push(`- ${count} thread(s): ${frame}`);
+        });
+        if (Object.keys(hotFrames).length === 0) report.push("- No usable top stack frames were present in the dump.");
+
+        const riskThreads = [...analysis.threads].sort((a, b) => {
+          const risk = thread => (thread.isDeadlocked ? 100 : 0) + (thread.blockerThreadName ? 40 : 0) + (thread.state === 'BLOCKED' ? 25 : 0) + (thread.isDbWait || thread.isSocketIoWait ? 15 : 0) + (thread.downstreamBlockedCount || 0);
+          return risk(b) - risk(a);
+        }).slice(0, 25);
+        report.push("\n[AI HIGHEST-RISK THREAD EVIDENCE]");
+        riskThreads.forEach(thread => {
+          const lockInfo = thread.waitingOnLock ? ` waiting=${thread.waitingOnLock}` : '';
+          const blockerInfo = thread.blockerThreadName ? ` blocker=${thread.blockerThreadName}` : '';
+          report.push(`- ${thread.name} | state=${thread.state} | pool=${thread.pool}${lockInfo}${blockerInfo} | frame=${thread.topFrame}`);
+        });
+
+        report.push("\n[AI TARGETED REMEDIATION PLAN]");
+        if (analysis.deadlocks.length > 0) report.push("1. Capture lock ownership and enforce one global acquisition order; add bounded tryLock timeouts and deadlock telemetry before the next deployment.");
+        if (analysis.blockedCount > 0) report.push("2. Inspect the listed blocker threads first, shorten synchronized regions, and move network/database calls outside application monitors.");
+        if (analysis.ioStalledCount > 0) report.push("3. Correlate socket/DB wait threads with server latency, connection-pool utilization, query timings, and upstream timeout settings.");
+        if (analysis.runnableCount > 0) report.push("4. Compare runnable stack hotspots with CPU samples; do not increase worker counts until CPU saturation and lock waits are separated.");
+        if (analysis.deadlocks.length === 0 && analysis.blockedCount === 0 && analysis.ioStalledCount === 0) report.push("1. No acute lock or I/O bottleneck was found; retain this dump as a healthy baseline and compare future captures against its pool/state profile.");
       } else {
         report.push("===================================================================");
         report.push("AUTOMATED HTTP / JVM THREAD DUMP DIAGNOSTIC & REMEDIATION REPORT");
