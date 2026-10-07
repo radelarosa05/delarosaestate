@@ -85,6 +85,22 @@
 
     pre, code, textarea { white-space: pre-wrap !important; word-break: break-word !important; overflow-wrap: anywhere !important; max-width: 100% !important; }
   </style>
+
+  <style>
+    .drop-active { border-color: #d97706 !important; background-color: rgba(217, 119, 6, 0.08) !important; }
+    .lnd-tab-bar { background: #f1f5f9; border-bottom: 2px solid #cbd5e1; }
+    .lnd-tab-btn {
+      color: #64748b; font-family: inherit; font-size: 13px; font-weight: 600;
+      padding: 10px 22px; border-radius: 8px 8px 0 0; border: 1px solid transparent;
+      border-bottom: none; transition: all 0.2s ease-in-out; cursor: pointer;
+    }
+    .lnd-tab-btn:hover { background: #e2e8f0; color: #1e293b; }
+    .lnd-tab-btn.active {
+      background: #fff; color: #0f172a; font-weight: 700; border-color: #cbd5e1;
+      border-bottom: 2px solid #fff; margin-bottom: -2px; box-shadow: 0 -2px 6px rgba(0, 0, 0, 0.04);
+    }
+  </style>
+
 </head>
 
 <body class="bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 min-h-screen flex flex-col font-sans transition-colors duration-200 overflow-x-hidden">
@@ -271,7 +287,7 @@
           </div>
           <h3 class="font-bold text-slate-900 dark:text-white text-base truncate">NSD Log Analyzer</h3>
           <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed break-words">
-            Rebuilt multi-level hierarchical tokenizer for Windows, Linux, AIX, and IBM i NSD logs with instant keyword search and crash diagnosis.
+            Platform-aware dual-tab analysis for NSD crashes, hangs, thread/process details, and client or server configuration.
           </p>
           <div class="text-xs font-semibold text-amber-600 dark:text-amber-400 flex items-center space-x-1 group-hover:translate-x-1 transition-transform">
             <span>Launch Analyzer</span>
@@ -358,131 +374,961 @@
 
     <!-- TAB 2: NSD ANALYZER -->
     <section id="tab-nsd" class="tab-content hidden space-y-6">
-      <div class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div class="min-w-0">
-          <h2 class="text-lg font-bold text-slate-900 dark:text-white flex items-center truncate">
-            <i class="fa-solid fa-sitemap text-amber-600 mr-2 shrink-0"></i> HCL Domino NSD Log Analyzer
-          </h2>
-          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">Hierarchical parser for Domino NSD crash files. Groups processes, fatal threads, stack traces, and system sections.</p>
+      <div class="space-y-6">
+
+    <div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/80 p-4 shadow-sm">
+      <details id="nsdPreviewSectionSelector">
+        <summary class="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-slate-800 dark:text-slate-200">
+          <span class="flex items-center gap-2"><i class="fa-solid fa-sliders text-amber-600 dark:text-amber-400"></i> Choose preview sections</span>
+          <span id="nsdPreviewSectionCount" class="text-[11px] font-mono font-medium text-slate-500"></span>
+        </summary>
+        <p class="mt-2 text-xs text-slate-500 dark:text-slate-400">Select which sections appear inside the NSD Analyzer tabs. Changes apply immediately and do not change the analysis.</p>
+        <div class="mt-3 flex flex-wrap gap-2">
+          <button type="button" onclick="setNsdPreviewSections(true)" class="rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">Show all</button>
+          <button type="button" onclick="setNsdPreviewSections(false)" class="rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">Hide all</button>
         </div>
-        <div class="shrink-0 flex items-center space-x-2 flex-wrap gap-2">
-          <label for="nsd-file-upload" class="cursor-pointer inline-flex items-center space-x-2 bg-amber-600 hover:bg-amber-700 text-white font-semibold py-2 px-4 rounded-xl text-xs shadow-md transition">
-            <i class="fa-solid fa-folder-open"></i>
-            <span>Load NSD File(s)</span>
-          </label>
-          <input id="nsd-file-upload" type="file" class="hidden" accept=".nsd,.log,.txt" multiple>
+        <div class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <fieldset class="space-y-2">
+            <legend class="mb-2 text-xs font-bold uppercase tracking-wide text-purple-800 dark:text-purple-300">Thread &amp; Process</legend>
+            <div id="nsdPreviewThreadSections" class="space-y-1.5"></div>
+          </fieldset>
+          <fieldset class="space-y-2">
+            <legend class="mb-2 text-xs font-bold uppercase tracking-wide text-teal-800 dark:text-teal-300">Client or Server</legend>
+            <div id="nsdPreviewClientServerSections" class="space-y-1.5"></div>
+          </fieldset>
+          <fieldset class="space-y-2">
+            <legend class="mb-2 text-xs font-bold uppercase tracking-wide text-amber-800 dark:text-amber-300">Debug</legend>
+            <div id="nsdPreviewDebugSections" class="space-y-1.5"></div>
+          </fieldset>
+        </div>
+      </details>
+    </div>
+
+    <div id="uploadView" class="space-y-6">
+      <div id="dropZone" class="border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-amber-500 bg-white dark:bg-slate-900/60 rounded-2xl p-8 sm:p-12 text-center transition cursor-pointer relative group shadow-sm">
+        <input type="file" id="fileInput" accept=".log,.txt,.*" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" />
+        <div class="w-16 h-16 mx-auto rounded-2xl bg-amber-50 dark:bg-amber-950/50 flex items-center justify-center text-amber-600 dark:text-amber-400 group-hover:scale-110 group-hover:bg-amber-100 dark:group-hover:bg-amber-900/40 transition border border-amber-200 dark:border-amber-800">
+          <i class="fa-solid fa-cloud-arrow-up text-2xl"></i>
+        </div>
+        <h3 class="text-lg font-bold text-slate-900 dark:text-white mt-4">Drop your Domino NSD file here, or <span class="text-amber-700 dark:text-amber-400 underline decoration-amber-500/40 underline-offset-4">browse</span></h3>
+        <p class="text-sm text-slate-600 dark:text-slate-300 mt-1">Supports full NSD files: <code class="text-xs bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded text-amber-800 dark:text-amber-300">nsd_*.log</code></p>
+        <p class="text-xs text-slate-600 dark:text-slate-300 mt-3 flex items-center justify-center gap-2">
+          <i class="fa-solid fa-shield-halved text-emerald-600 dark:text-emerald-400"></i> Client-Side Processing. Files are analyzed entirely in your browser and never leave your workstation.
+        </p>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm">
+        <div class="flex items-center justify-between cursor-pointer" onclick="toggleManualPaste()">
+          <span class="text-sm font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-2">
+            <i class="fa-solid fa-terminal text-amber-600 dark:text-amber-400"></i> Or Paste Raw NSD Log Content
+          </span>
+          <i id="pasteChevron" class="fa-solid fa-chevron-down text-slate-500 dark:text-slate-400 text-xs transition"></i>
+        </div>
+        <div id="pasteAreaContainer" class="hidden mt-4 pt-3 border-t border-slate-200 dark:border-slate-700 space-y-3">
+          <textarea id="rawLogInput" rows="7" placeholder="Paste full NSD log or snippet here..." class="w-full bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-xs font-mono text-slate-800 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500"></textarea>
+          <div class="flex justify-end">
+            <button onclick="analyzeManualInput()" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shadow transition flex items-center gap-2">
+              <i class="fa-solid fa-play"></i> Evaluate Flowchart
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="loaderView" class="hidden py-20 text-center space-y-4">
+      <div class="w-16 h-16 mx-auto relative flex items-center justify-center">
+        <div class="w-16 h-16 rounded-full border-4 border-slate-800 border-t-teal-500 animate-spin"></div>
+        <i class="fa-solid fa-diagram-project text-teal-400 absolute"></i>
+      </div>
+      <h3 class="text-lg font-bold text-white">Evaluating NSD Flowchart Branches...</h3>
+      <p id="loaderStatus" class="text-xs text-slate-400 font-mono">Scanning for Crash, Manual NSD, Shutdown Hang, or Abterm signatures...</p>
+    </div>
+
+    <div id="resultsView" class="hidden space-y-6">
+
+      <div class="flex justify-end">
+        <button id="btnNewUpload" onclick="resetToUpload()" class="hidden text-xs sm:text-sm px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center gap-2 font-medium">
+          <i class="fa-solid fa-rotate-left text-teal-400"></i> New Analysis
+        </button>
+      </div>
+
+      <div class="bg-slate-950 border border-slate-800 rounded-2xl p-4 shadow-lg">
+        <div class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2 flex items-center gap-2">
+          <i class="fa-solid fa-code-fork text-teal-400"></i> Flowchart Diagnostic Path Matched:
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+          <div id="flowBranchCrash" class="p-3 rounded-xl border border-slate-800 bg-slate-900/50 flex flex-col items-center text-center opacity-40">
+            <span class="w-3 h-3 rounded-full bg-rose-500 mb-1.5"></span>
+            <strong class="text-white">NSD is Crash</strong>
+            <span class="text-[10px] text-slate-400 mt-1">-panicdirect &bull; -crashpid &bull; -crashtid</span>
+          </div>
+          <div id="flowBranchHang" class="p-3 rounded-xl border border-slate-800 bg-slate-900/50 flex flex-col items-center text-center opacity-40">
+            <span class="w-3 h-3 rounded-full bg-amber-500 mb-1.5"></span>
+            <strong class="text-white">Manual NSD</strong>
+            <span class="text-[10px] text-slate-400 mt-1">No crash parameters in argument &bull; Longest call stack</span>
+          </div>
+          <div id="flowBranchShutdownHang" class="p-3 rounded-xl border border-slate-800 bg-slate-900/50 flex flex-col items-center text-center opacity-40">
+            <span class="w-3 h-3 rounded-full bg-purple-500 mb-1.5"></span>
+            <strong class="text-white">NSD is Shutdown Hang</strong>
+            <span class="text-[10px] text-slate-400 mt-1">Found -shutdownhang in NSD arguments</span>
+          </div>
+          <div id="flowBranchAbterm" class="p-3 rounded-xl border border-slate-800 bg-slate-900/50 flex flex-col items-center text-center opacity-40">
+            <span class="w-3 h-3 rounded-full bg-blue-500 mb-1.5"></span>
+            <strong class="text-white">Abterm</strong>
+            <span class="text-[10px] text-slate-400 mt-1">"has terminated abnormally" &bull; nsd -monitor</span>
+          </div>
         </div>
       </div>
 
-      <!-- Crash Diagnostic Report Panel -->
-      <div id="nsd-analysis-panel" class="hidden bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
-        <div class="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-3">
-          <div class="flex items-center space-x-3">
-            <div class="w-9 h-9 rounded-xl bg-rose-100 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center text-base font-bold shrink-0">
-              <i class="fa-solid fa-triangle-exclamation"></i>
-            </div>
-            <div>
-              <h3 class="font-bold text-sm text-slate-900 dark:text-white">NSD Diagnostic &amp; Panic Analysis Report</h3>
-              <p class="text-xs text-slate-500 dark:text-slate-400">Automated fatal thread inspection, faulting task, affected database &amp; recovery commands</p>
+      <div id="executiveBanner" class="rounded-2xl border p-6 relative overflow-hidden transition shadow-xl">
+        <div class="flex flex-col lg:flex-row lg:items-start justify-between gap-6">
+          <div class="flex items-start gap-4 flex-1 min-w-0">
+            <div id="verdictIconContainer" class="w-12 h-12 rounded-2xl flex items-center justify-center text-2xl flex-shrink-0 mt-0.5 shadow-sm"></div>
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span id="badgeIncidentType" class="text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider"></span>
+                <span id="badgeSeverity" class="text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider"></span>
+                <span id="badgeProcess" class="text-xs font-mono px-2.5 py-1 rounded-md bg-slate-800/90 text-slate-200 border border-slate-700"></span>
+                <span id="badgeCrashArgs" class="hidden text-xs font-mono px-2.5 py-1 rounded-md bg-rose-950/60 text-rose-300 border border-rose-800/60"></span>
+              </div>
+              <h2 id="verdictTitle" class="text-xl sm:text-2xl font-bold text-white mt-2.5 tracking-tight break-words"></h2>
+              <p id="verdictSummary" class="text-sm text-slate-300 mt-2 max-w-3xl leading-relaxed"></p>
+
+              <!-- Fatal Call Stack Container in Executive Banner -->
+              <div id="bannerFatalStackContainer" class="mt-4 rounded-xl border border-rose-500/40 bg-slate-950/95 overflow-hidden shadow-xl ring-1 ring-rose-500/20">
+                <div class="bg-gradient-to-r from-rose-950/70 via-slate-900 to-rose-950/50 border-b border-rose-500/30 px-3.5 py-2.5 flex items-center justify-between flex-wrap gap-2">
+                  <div class="flex items-center gap-2.5 flex-wrap">
+                    <span class="relative flex h-2.5 w-2.5">
+                      <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+                      <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500"></span>
+                    </span>
+                    <span id="bannerFatalStackHeaderLabel" class="text-xs font-bold text-rose-200 uppercase tracking-wider flex items-center gap-1.5 font-mono">
+                      <i class="fa-solid fa-list-ol text-rose-400"></i> Fatal Call Stack (FATAL THREAD : Panic)
+                    </span>
+                    <span id="bannerFatalStackThreadSignature" class="hidden text-[10px] font-mono px-2 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800/80"></span>
+                    <span id="bannerFatalStackBadge" class="text-[10px] font-mono px-2 py-0.5 rounded bg-rose-900/70 text-rose-200 border border-rose-700/60 font-semibold">0 frames</span>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <button type="button" onclick="copyBannerFatalStack()" class="text-[11px] px-2.5 py-1 rounded-md bg-slate-900 hover:bg-slate-800 text-rose-200 border border-rose-500/40 flex items-center gap-1.5 transition shadow-xs hover:border-rose-400 font-medium">
+                      <i class="fa-regular fa-copy text-rose-400"></i>
+                      <span>Copy Call Stack</span>
+                    </button>
+                  </div>
+                </div>
+                <div class="p-3 bg-black/90 terminal-scroll overflow-x-auto max-h-72 overflow-y-auto">
+                  <pre id="bannerFatalStack" class="font-mono text-[11px] sm:text-xs text-rose-200/90 leading-relaxed whitespace-pre select-text">No fatal thread call stack available.</pre>
+                </div>
+              </div>
+
             </div>
           </div>
-          <button onclick="document.getElementById('nsd-analysis-panel').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs">
-            <i class="fa-solid fa-xmark text-sm"></i>
+
+          <div class="w-full lg:w-96 flex-shrink-0 bg-slate-950/70 border border-slate-800/90 rounded-xl p-4 space-y-3 shadow-inner">
+            <div class="grid grid-cols-2 gap-3 pb-3 border-b border-slate-800/80">
+              <div>
+                <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">Target Server</span>
+                <span id="metaServer" class="text-xs text-slate-200 font-mono font-medium truncate block mt-0.5">--</span>
+              </div>
+              <div>
+                <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">Domino Version</span>
+                <span id="metaVersion" class="text-xs text-slate-200 font-mono font-medium truncate block mt-0.5">--</span>
+              </div>
+            </div>
+
+            <div class="space-y-2.5 pb-3 border-b border-slate-800/80 text-xs">
+              <div class="flex items-start justify-between gap-3">
+                <span class="text-slate-400 text-[11px] font-medium flex-shrink-0 pt-0.5">Platform:</span>
+                <span id="metaPlatform" class="text-slate-200 font-mono text-[11px] text-right break-words leading-snug max-w-[220px]">--</span>
+              </div>
+              <div class="flex items-center justify-between gap-3">
+                <span class="text-slate-400 text-[11px] font-medium flex-shrink-0">NSD Analyzer:</span>
+                <span id="metaAnalyzer" class="text-indigo-300 font-mono text-[11px] text-right font-medium flex items-center gap-1.5 justify-end">--</span>
+              </div>
+              <div class="flex items-start justify-between gap-3">
+                <span class="text-slate-400 text-[11px] font-medium flex-shrink-0 pt-0.5">Incident Time:</span>
+                <span id="metaTime" class="text-slate-200 font-mono text-[11px] text-right font-medium leading-snug max-w-[220px]">--</span>
+              </div>
+            </div>
+
+            <div class="space-y-1.5">
+              <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 flex items-center justify-between">
+                <span>Trigger Command / Mode</span>
+              </span>
+              <div id="metaNsdKind" class="text-[11px] font-mono text-teal-300 bg-slate-900/90 border border-slate-800/90 p-2.5 rounded-lg break-all leading-relaxed max-h-24 overflow-y-auto terminal-scroll select-text">--</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="hangSuggestionBox" class="hidden bg-amber-950/20 border border-amber-500/40 rounded-2xl p-5 shadow-lg space-y-3">
+        <h3 class="text-sm font-bold text-amber-400 uppercase tracking-wider flex items-center gap-2">
+          <i class="fa-solid fa-triangle-exclamation"></i> Hang Diagnostic Requirements (Flowchart Output)
+        </h3>
+        <p class="text-xs text-slate-300">A server hang was detected. As required by the diagnostic procedure, gather the following data points:</p>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2 text-xs">
+          <div class="p-3 rounded-xl bg-slate-950/80 border border-amber-500/30">
+            <span class="font-bold text-amber-300 flex items-center gap-1.5"><i class="fa-solid fa-terminal"></i> 1. Get the last console</span>
+            <p class="text-slate-400 text-[11px] mt-1">Collect the active Domino console log (`console.log`) from the `data/IBM_TECHNICAL_SUPPORT` directory up to the exact moment of the hang.</p>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-950/80 border border-amber-500/30">
+            <span class="font-bold text-amber-300 flex items-center gap-1.5"><i class="fa-solid fa-lock"></i> 2. Get the Semdebug</span>
+            <p class="text-slate-400 text-[11px] mt-1">Enable `Debug_Capture_Timeout=1` and `Debug_Show_Timeout=1` in `notes.ini` to collect semaphore contention logs (`semdebug.txt`).</p>
+          </div>
+        </div>
+      </div>
+
+      <div id="shutdownHangSuggestionBox" class="hidden bg-purple-950/20 border border-purple-500/40 rounded-2xl p-5 shadow-lg space-y-3">
+        <h3 class="text-sm font-bold text-purple-300 uppercase tracking-wider flex items-center gap-2">
+          <i class="fa-solid fa-power-off"></i> Shutdown Hang Signature (Flowchart Output)
+        </h3>
+        <p class="text-xs text-slate-300">The uploaded NSD contains the <code class="text-purple-200">-shutdownhang</code> argument. The longest call stack is included below for analysis.</p>
+      </div>
+
+      <div id="abtermSuggestionBox" class="hidden bg-blue-950/20 border border-blue-500/40 rounded-2xl p-5 shadow-lg space-y-3">
+        <h3 class="text-sm font-bold text-blue-300 uppercase tracking-wider flex items-center gap-2">
+          <i class="fa-solid fa-shield-virus"></i> Abterm Diagnostic Recommendation (Flowchart Output)
+        </h3>
+        <p class="text-xs text-slate-300">An abnormal termination without an active fatal stack occurred. As prescribed by the flowchart:</p>
+        <div class="p-3 rounded-xl bg-slate-950 border border-blue-500/30 flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <code class="text-sm font-mono font-bold text-blue-300">nsd -monitor</code>
+            <span class="text-xs text-slate-400">(Run this command to watch and catch processes on termination)</span>
+          </div>
+          <button onclick="copyText('nsd -monitor', 'Copied command: nsd -monitor')" class="text-xs px-2.5 py-1 rounded bg-blue-900/60 hover:bg-blue-800 text-blue-200 border border-blue-500/40 flex items-center gap-1">
+            <i class="fa-regular fa-copy"></i> Copy Command
+          </button>
+        </div>
+      </div>
+
+      <div class="rounded-2xl overflow-hidden border border-slate-300 shadow-xl bg-white">
+
+        <div class="lnd-tab-bar flex items-center border-b border-slate-300 px-3 pt-2">
+          <button id="tabBtnThreadProcess" onclick="switchLndMainTab('threadProcess')" class="lnd-tab-btn active flex items-center gap-2">
+            <i class="fa-solid fa-diagram-project text-purple-900 text-xs"></i>
+            <span>Thread &amp; Process info</span>
+          </button>
+          <button id="tabBtnClientServer" onclick="switchLndMainTab('clientServer')" class="lnd-tab-btn flex items-center gap-2">
+            <i class="fa-solid fa-server text-teal-800 text-xs"></i>
+            <span>Client or Server info</span>
+          </button>
+          <button id="tabBtnDebug" onclick="switchLndMainTab('debug')" class="lnd-tab-btn flex items-center gap-2">
+            <i class="fa-solid fa-bug text-amber-700 text-xs"></i>
+            <span>Debug</span>
           </button>
         </div>
 
-        <div id="nsd-batch-summary-container" class="hidden border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden bg-slate-50 dark:bg-slate-900/60 p-3 space-y-2">
-          <div class="flex justify-between items-center text-xs font-semibold text-slate-700 dark:text-slate-300">
-            <span>Uploaded NSD Batch Files (<span id="nsd-batch-count">0</span>)</span>
+        <div id="tabContentThreadProcess" class="p-4 sm:p-5 text-slate-800 space-y-4">
+
+          <div id="wrapperThreadSummary" class="p-4 sm:p-5 font-mono text-xs sm:text-[13px] text-indigo-900 rounded-xl border border-slate-200 bg-slate-50/70 space-y-0.5 leading-snug" data-preview-section>
+            <div>Process name: <strong id="lndProcName" class="font-bold text-indigo-950"></strong></div>
+            <div>Process PID: <strong id="lndProcPid" class="font-bold text-indigo-950"></strong></div>
+            <div>Thread ID: <strong id="lndThreadId" class="font-bold text-indigo-950"></strong></div>
           </div>
-          <div class="overflow-x-auto max-h-48 custom-scroll">
-            <table class="w-full text-left text-xs font-mono">
-              <thead class="bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase text-[10px] sticky top-0">
-                <tr>
-                  <th class="p-2">File Name</th>
-                  <th class="p-2">Panic / Crash Reason</th>
-                  <th class="p-2">Faulting Task</th>
-                  <th class="p-2">Crashing Thread</th>
-                  <th class="p-2">Affected Database</th>
-                </tr>
-              </thead>
-              <tbody id="nsd-batch-table-body" class="divide-y divide-slate-200 dark:divide-slate-800 text-[11px]"></tbody>
-            </table>
+
+          <div class="space-y-1.5 font-sans text-xs">
+
+            <div id="wrapperOpenDb" class="border border-slate-200 rounded-lg overflow-hidden bg-white" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secOpenDb')" class="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-50 transition">
+                <span class="font-medium text-purple-950 flex items-center gap-2">
+                  <span id="arrow-secOpenDb" class="text-rose-900 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-purple-900/60 underline-offset-2">Open database(s) by the process</span>
+                </span>
+                <span id="badge-secOpenDb" class="text-[10px] px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 font-mono">0 items</span>
+              </button>
+              <div id="secOpenDb" class="hidden px-4 py-3 bg-white border-t border-slate-200 font-mono text-[13px] text-slate-800 space-y-1">
+                <div id="content-secOpenDb" class="whitespace-pre font-mono leading-relaxed select-text"></div>
+              </div>
+            </div>
+
+            <!-- Process Associated Collection(s) & View(s) with Primary Key Correlation via CollectionVB -->
+            <div id="wrapperCollections" class="border border-purple-200 rounded-lg overflow-hidden bg-white shadow-xs" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secCollections')" class="w-full flex items-center justify-between px-3 py-2 text-left bg-purple-50/40 hover:bg-purple-100/50 transition">
+                <span class="font-medium text-purple-950 flex items-center gap-2">
+                  <span id="arrow-secCollections" class="text-rose-900 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-purple-900/60 underline-offset-2 font-semibold">Process Associated Collection(s) &amp; View(s)</span>
+                </span>
+                <div class="flex items-center gap-2">
+                  <span id="badge-secCollectionsFilter" class="hidden sm:inline-block text-[10px] px-2 py-0.5 rounded bg-purple-100 text-purple-900 font-mono font-medium">Process Associated</span>
+                  <span id="badge-secCollections" class="text-[10px] px-2 py-0.5 rounded-full bg-purple-200 text-purple-900 font-mono font-bold">0 items</span>
+                </div>
+              </button>
+              <div id="secCollections" class="hidden px-4 py-3 bg-white border-t border-purple-200 font-sans text-xs text-slate-800 space-y-4">
+                <div class="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-slate-200">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-[11px] text-slate-600 font-medium">Primary Key Match: <code class="text-purple-800 font-mono font-bold bg-purple-50 px-1 py-0.5 rounded border border-purple-200">CollectionVB</code> joins <strong class="text-purple-950 font-semibold">NIF Collections</strong> &amp; <strong class="text-purple-950 font-semibold">NIF Collection Users</strong>:</span>
+                    <div class="relative">
+                      <i class="fa-solid fa-filter text-slate-400 text-[10px] absolute left-2 top-1/2 -translate-y-1/2"></i>
+                      <input type="text" id="filterCollectionsInput" oninput="filterCollectionsTable()" placeholder="Filter title, Note ID, UNID, flags, handle, user..." class="pl-6 pr-2 py-0.5 text-[11px] bg-slate-50 border border-slate-200 rounded font-sans text-slate-700 focus:outline-none focus:border-purple-500 w-60" />
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <div class="flex rounded-md bg-slate-100 p-0.5 text-[11px] font-medium border border-slate-200">
+                      <button id="btnCollFilterProcess" type="button" onclick="setCollectionScope('process')" class="px-2.5 py-0.5 rounded bg-purple-900 text-white font-semibold shadow-xs transition flex items-center gap-1.5">
+                        <i class="fa-solid fa-crosshairs text-[10px]"></i>
+                        <span id="labelCollFilterProcess">Process Associated</span>
+                      </button>
+                      <button id="btnCollFilterAll" type="button" onclick="setCollectionScope('all')" class="px-2.5 py-0.5 rounded text-slate-600 hover:text-slate-900 transition flex items-center gap-1">
+                        <span>All Correlated Collections</span>
+                      </button>
+                    </div>
+                    <div class="flex rounded-md bg-slate-100 p-0.5 text-[11px] font-medium border border-slate-200">
+                      <button id="btnCollTable" type="button" onclick="setCollectionViewMode('table')" class="px-2 py-0.5 rounded bg-white text-purple-950 font-semibold shadow-xs transition">Table View</button>
+                      <button id="btnCollRaw" type="button" onclick="setCollectionViewMode('raw')" class="px-2 py-0.5 rounded text-slate-500 hover:text-slate-800 transition">Raw LND Dump</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Dual Tables: Table 1: NIF Collections, Table 2: NIF Collection Users -->
+                <div id="dualTablesContainer" class="space-y-4">
+                  <!-- Table 1: NIF Collections -->
+                  <div class="border border-purple-200 rounded-lg overflow-hidden bg-white shadow-xs">
+                    <div class="bg-purple-950 text-white px-3 py-2 flex items-center justify-between flex-wrap gap-2">
+                      <div class="flex items-center gap-2">
+                        <span class="w-2 h-2 rounded-full bg-teal-400"></span>
+                        <strong class="font-bold text-xs uppercase tracking-wider">1. NIF Collections Table (NIF Data -&gt; NIF Collections)</strong>
+                      </div>
+                      <span id="badgeTableNifCollections" class="text-[10px] font-mono bg-purple-900/80 px-2 py-0.5 rounded text-purple-200 font-semibold">0 collections</span>
+                    </div>
+                    <div id="table-secCollections" class="overflow-x-auto terminal-scroll"></div>
+                  </div>
+
+                  <!-- Table 2: NIF Collection Users -->
+                  <div class="border border-purple-200 rounded-lg overflow-hidden bg-white shadow-xs">
+                    <div class="bg-purple-900 text-white px-3 py-2 flex items-center justify-between flex-wrap gap-2">
+                      <div class="flex items-center gap-2">
+                        <span class="w-2 h-2 rounded-full bg-indigo-400"></span>
+                        <strong class="font-bold text-xs uppercase tracking-wider">2. NIF Collection Users Table (NIF Data -&gt; NIF Collection Users)</strong>
+                      </div>
+                      <span id="badgeTableNifUsers" class="text-[10px] font-mono bg-purple-950/80 px-2 py-0.5 rounded text-purple-200 font-semibold">0 users</span>
+                    </div>
+                    <div id="table-secCollectionUsers" class="overflow-x-auto terminal-scroll"></div>
+                  </div>
+                </div>
+
+                <div id="content-secCollections" class="hidden whitespace-pre font-mono text-[12px] leading-relaxed select-text overflow-x-auto p-2 bg-slate-50 rounded border border-slate-200"></div>
+              </div>
+            </div>
+
+            <div id="wrapperHandleTable" class="border border-slate-200 rounded-lg overflow-hidden bg-white" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secHandleTable')" class="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-50 transition">
+                <span class="font-medium text-purple-950 flex items-center gap-2">
+                  <span id="arrow-secHandleTable" class="text-rose-900 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-purple-900/60 underline-offset-2">Process Handle Table Info</span>
+                </span>
+                <span id="badge-secHandleTable" class="text-[10px] px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 font-mono">0 items</span>
+              </button>
+              <div id="secHandleTable" class="hidden px-4 py-3 bg-white border-t border-slate-200 font-mono text-[12px] text-slate-800 space-y-1">
+                <div id="content-secHandleTable" class="whitespace-pre font-mono leading-relaxed select-text overflow-x-auto"></div>
+              </div>
+            </div>
+
+            <div id="wrapperMmOsStructure" class="border border-purple-300 rounded-lg overflow-hidden bg-white shadow-xs" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secMmOsStructure')" class="w-full flex items-center justify-between px-3 py-2 text-left bg-purple-50/60 hover:bg-purple-100/60 transition">
+                <span class="font-medium text-purple-950 flex items-center gap-2">
+                  <span id="arrow-secMmOsStructure" class="text-rose-900 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-purple-900/60 underline-offset-2 font-semibold">Notes Data -&gt; OS Data -&gt; MM/OS Structure Information</span>
+                </span>
+                <span id="badge-secMmOsStructure" class="text-[10px] px-2 py-0.5 rounded-full bg-purple-200 text-purple-900 font-mono font-bold">Extracted</span>
+              </button>
+              <div id="secMmOsStructure" class="hidden px-4 py-3.5 bg-white border-t border-purple-200 font-sans text-xs text-slate-800 space-y-3">
+
+                <div class="border border-purple-200 bg-purple-50/40 rounded-xl p-3.5 space-y-2.5">
+                  <div class="flex items-center justify-between flex-wrap gap-2 border-b border-purple-200/80 pb-2">
+                    <div class="font-bold text-purple-950 flex items-center gap-2 text-xs">
+                      <i class="fa-solid fa-code-branch text-purple-700"></i>
+                      <span>Parsed Data from StaticHang =</span>
+                    </div>
+                    <span class="text-[10px] px-2 py-0.5 rounded bg-purple-100 text-purple-800 font-mono">StaticHang Correlation</span>
+                  </div>
+
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
+                    <div class="p-2.5 rounded-lg bg-white border border-purple-200 shadow-xs space-y-1">
+                      <div class="text-[11px] font-bold text-purple-950 uppercase tracking-wider flex items-center gap-1.5">
+                        <span class="w-2 h-2 rounded-full bg-teal-500"></span>
+                        <span>Virtual Thread (VThread)</span>
+                      </div>
+                      <div id="mmOsParsedVThread" class="font-mono text-xs text-teal-800 font-semibold break-all bg-teal-50 p-1.5 rounded border border-teal-200">
+                        Not identified
+                      </div>
+                      <div class="text-[10px] text-slate-500">
+                        Used for matching: <code class="font-mono text-purple-900 font-semibold">Vthread [ &lt;id&gt; ]</code>
+                      </div>
+                    </div>
+
+                    <div class="p-2.5 rounded-lg bg-white border border-purple-200 shadow-xs space-y-1">
+                      <div class="text-[11px] font-bold text-purple-950 uppercase tracking-wider flex items-center gap-1.5">
+                        <span class="w-2 h-2 rounded-full bg-rose-500"></span>
+                        <span>Native Thread (PThread)</span>
+                      </div>
+                      <div id="mmOsParsedNativeThread" class="font-mono text-xs text-rose-800 font-semibold break-all bg-rose-50 p-1.5 rounded border border-rose-200">
+                        Not identified
+                      </div>
+                      <div class="text-[10px] text-slate-500">
+                        Used for matching: <code class="font-mono text-purple-900 font-semibold">.Mapped To: PThread [ &lt;id&gt; ]</code>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono text-[11px]">
+                    <div class="p-2 bg-white rounded border border-slate-200">
+                      <span class="text-slate-400 text-[10px] block font-sans">Panic Process:</span>
+                      <strong id="mmOsParsedProc" class="text-purple-950">--</strong>
+                    </div>
+                    <div class="p-2 bg-white rounded border border-slate-200">
+                      <span class="text-slate-400 text-[10px] block font-sans">Panic PID:</span>
+                      <strong id="mmOsParsedPid" class="text-purple-950">--</strong>
+                    </div>
+                    <div class="p-2 bg-white rounded border border-slate-200">
+                      <span class="text-slate-400 text-[10px] block font-sans">Panic TID:</span>
+                      <strong id="mmOsParsedTid" class="text-rose-700">--</strong>
+                    </div>
+                    <div class="p-2 bg-white rounded border border-slate-200">
+                      <span class="text-slate-400 text-[10px] block font-sans">FaultRecovery TID:</span>
+                      <strong id="mmOsParsedFrTid" class="text-purple-950">--</strong>
+                    </div>
+                  </div>
+
+                  <div id="mmOsStaticHangLineContainer" class="p-2 bg-white rounded border border-slate-200 font-mono text-[11px] text-slate-700 break-all">
+                    <span class="font-sans font-semibold text-slate-500">StaticHang Raw: </span>
+                    <code id="mmOsParsedRawLine" class="text-purple-950 font-bold">--</code>
+                  </div>
+                </div>
+
+                <div class="space-y-1 pt-1">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[11px] font-semibold text-slate-600">Raw MM/OS Structure Information Dump:</span>
+                    <button type="button" onclick="copyText(document.getElementById('content-secMmOsStructure').innerText, 'Copied MM/OS Structure dump!')" class="text-[10px] px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 flex items-center gap-1 transition">
+                      <i class="fa-regular fa-copy"></i> Copy MM/OS Dump
+                    </button>
+                  </div>
+                  <div id="content-secMmOsStructure" class="whitespace-pre font-mono text-[11px] leading-relaxed select-text overflow-x-auto p-3 bg-slate-50 rounded-lg border border-slate-200 max-h-72 overflow-y-auto"></div>
+                </div>
+
+              </div>
+            </div>
+
+            <div id="wrapperProcMemory" class="border border-slate-200 rounded-lg overflow-hidden bg-white" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secProcMemory')" class="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-50 transition">
+                <span class="font-medium text-purple-950 flex items-center gap-2">
+                  <span id="arrow-secProcMemory" class="text-rose-900 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-purple-900/60 underline-offset-2">Process Memory</span>
+                </span>
+                <span id="badge-secProcMemory" class="text-[10px] px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 font-mono">0 pools</span>
+              </button>
+              <div id="secProcMemory" class="hidden px-4 py-2.5 bg-slate-50 border-t border-slate-200 font-mono text-xs text-slate-700 space-y-1">
+                <div id="content-secProcMemory" class="overflow-x-auto"></div>
+              </div>
+            </div>
+
+            <div id="wrapperTop10" class="border border-slate-200 rounded-lg overflow-hidden bg-white" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secTop10Memory')" class="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-50 transition">
+                <span class="font-medium text-purple-950 flex items-center gap-2">
+                  <span id="arrow-secTop10Memory" class="text-rose-900 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-purple-900/60 underline-offset-2">Process Top 10 Memory block usage</span>
+                </span>
+                <span id="badge-secTop10Memory" class="text-[10px] px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 font-mono">0 items</span>
+              </button>
+              <div id="secTop10Memory" class="hidden px-4 py-3 bg-white border-t border-slate-200 font-sans text-xs text-slate-800 space-y-3">
+                <div class="flex items-center justify-between flex-wrap gap-2 pb-1 border-b border-slate-100">
+                  <div class="text-[11px] text-slate-500 font-medium">Memory block usage (Handles and Memhandles by Size/Count):</div>
+                  <div class="flex rounded-md bg-slate-100 p-0.5 text-[11px] font-medium border border-slate-200">
+                    <button id="btnTop10Table" type="button" onclick="setTop10ViewMode('table')" class="px-2.5 py-0.5 rounded bg-white text-purple-950 font-semibold shadow-xs transition">Table View</button>
+                    <button id="btnTop10Raw" type="button" onclick="setTop10ViewMode('raw')" class="px-2.5 py-0.5 rounded text-slate-500 hover:text-slate-800 transition">Raw LND Dump</button>
+                  </div>
+                </div>
+                <div id="table-secTop10Memory" class="space-y-4"></div>
+                <div id="content-secTop10Memory" class="hidden whitespace-pre font-mono text-[12px] leading-relaxed select-text overflow-x-auto p-2 bg-slate-50 rounded border border-slate-200"></div>
+              </div>
+            </div>
+
+            <!-- Stack Frames Dump Section with Pass 2 Cleaner & High-Readability Format -->
+            <div id="wrapperStackDump" class="border border-purple-200 rounded-lg overflow-hidden bg-white shadow-xs" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secStackFrames')" class="w-full flex items-center justify-between px-3 py-2 text-left bg-purple-50/40 hover:bg-purple-100/50 transition">
+                <span class="font-medium text-purple-950 flex items-center gap-2">
+                  <span id="arrow-secStackFrames" class="text-rose-900 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-purple-900/60 underline-offset-2 font-semibold">Stack frames Dump (Pass 2)</span>
+                </span>
+                <span id="badge-secStackFrames" class="text-[10px] px-2 py-0.5 rounded-full bg-purple-200 text-purple-900 font-mono font-bold">0 frames</span>
+              </button>
+              <div id="secStackFrames" class="hidden px-4 py-3 bg-white border-t border-purple-200 font-sans text-xs text-slate-800 space-y-3">
+                <div class="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-slate-200">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-[11px] font-semibold text-slate-700 flex items-center gap-1.5">
+                      <i class="fa-solid fa-layer-group text-purple-700"></i>
+                      <span>Pass 2 Cleaned Stack Frames:</span>
+                    </span>
+                    <span class="text-[10px] px-2 py-0.5 rounded bg-purple-100 text-purple-900 font-mono font-medium">Extracted from | ... | &bull; Dots (....) removed</span>
+                  </div>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <button type="button" onclick="copyPass2StackDump()" class="text-[11px] px-2.5 py-1 rounded-md bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-300 flex items-center gap-1.5 font-medium transition shadow-xs">
+                      <i class="fa-regular fa-copy text-purple-700"></i>
+                      <span>Copy Cleaned Stack</span>
+                    </button>
+                    <div class="flex rounded-md bg-slate-100 p-0.5 text-[11px] font-medium border border-slate-200">
+                      <button id="btnStackFormatted" type="button" onclick="setStackViewMode('formatted')" class="px-2.5 py-0.5 rounded bg-white text-purple-950 font-semibold shadow-xs transition">Formatted View</button>
+                      <button id="btnStackRaw" type="button" onclick="setStackViewMode('raw')" class="px-2.5 py-0.5 rounded text-slate-500 hover:text-slate-800 transition">Raw Text</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Formatted Reader Style -->
+                <div id="formatted-secStackFrames" class="rounded-xl border border-slate-800 overflow-hidden bg-slate-950 shadow-inner">
+                  <div class="bg-slate-900/90 px-3 py-2 border-b border-slate-800 flex items-center justify-between text-[11px] text-slate-400 font-mono">
+                    <div class="flex items-center gap-3">
+                      <span class="w-8 text-center text-slate-500 font-bold">#</span>
+                      <span class="w-24 text-slate-400">Address</span>
+                      <span class="text-slate-300">Module &bull; Function / Symbol &bull; Offset</span>
+                    </div>
+                    <span class="text-[10px] text-slate-500 font-sans">Execution Call Flow (&darr;)</span>
+                  </div>
+                  <div id="list-secStackFrames" class="divide-y divide-slate-800/80 max-h-80 overflow-y-auto terminal-scroll font-mono text-[12px]"></div>
+                </div>
+
+                <!-- Raw Cleaned Dump -->
+                <pre id="content-secStackFrames" class="hidden whitespace-pre-wrap select-text max-h-80 overflow-y-auto terminal-scroll p-3.5 bg-slate-950 rounded-xl border border-slate-800 font-mono text-[11px] text-purple-200/90 leading-relaxed"></pre>
+              </div>
+            </div>
+
+            <div id="wrapperVirtualThreads" class="border border-slate-200 rounded-lg overflow-hidden bg-white" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secVirtualThreads')" class="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-50 transition">
+                <span class="font-medium text-purple-950 flex items-center gap-2">
+                  <span id="arrow-secVirtualThreads" class="text-rose-900 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-purple-900/60 underline-offset-2">Virtual Thread(s)</span>
+                </span>
+                <span id="badge-secVirtualThreads" class="text-[10px] px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 font-mono">0 items</span>
+              </button>
+              <div id="secVirtualThreads" class="hidden px-4 py-3 bg-white border-t border-slate-200 font-sans text-xs text-slate-800 space-y-2">
+                <div id="vThreadStaticHangBanner" class="p-2.5 rounded-lg bg-purple-50/60 border border-purple-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div class="flex items-center gap-2">
+                    <i class="fa-solid fa-link text-purple-700"></i>
+                    <span class="text-slate-600 font-medium">Mapped from StaticHang:</span>
+                    <span id="vThreadBannerVt" class="font-mono font-bold text-teal-800 bg-teal-50 px-1.5 py-0.5 rounded border border-teal-200">VThread: --</span>
+                    <i class="fa-solid fa-arrow-right text-slate-400 text-[10px]"></i>
+                    <span id="vThreadBannerPt" class="font-mono font-bold text-rose-800 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200">PThread: --</span>
+                  </div>
+                  <span class="text-[10px] text-purple-900 font-medium">SOBJ &amp; File Descriptors</span>
+                </div>
+                <div id="content-secVirtualThreads" class="whitespace-pre font-mono text-[12px] leading-relaxed select-text overflow-x-auto p-2 bg-slate-50/50 rounded border border-slate-100"></div>
+              </div>
+            </div>
+
           </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div class="bg-slate-50 dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
-            <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">Panic / Crash Reason</span>
-            <span id="nsd-diag-panic" class="font-bold text-xs text-rose-600 dark:text-rose-400 break-words">None Detected</span>
+        <div id="tabContentClientServer" class="hidden p-4 sm:p-5 text-slate-800 space-y-4">
+
+          <div class="p-3 rounded-xl border border-teal-200 bg-teal-50/50 flex items-center justify-between">
+            <span class="text-xs font-semibold text-teal-950 flex items-center gap-2">
+              <i class="fa-solid fa-server text-teal-700"></i> Domino Server &amp; Environment Diagnostics
+            </span>
+            <span class="text-[11px] font-mono text-teal-800">12 Global Data Extractors</span>
           </div>
-          <div class="bg-slate-50 dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
-            <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">Faulting Task / Process</span>
-            <span id="nsd-diag-task" class="font-bold text-xs text-amber-600 dark:text-amber-400 break-words">Unknown</span>
-          </div>
-          <div class="bg-slate-50 dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
-            <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">Crashing Thread ID</span>
-            <span id="nsd-diag-thread" class="font-bold text-xs text-cyan-600 dark:text-cyan-400 font-mono break-words">Not Identified</span>
-          </div>
-          <div class="bg-slate-50 dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
-            <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">Affected Database (.nsf)</span>
-            <span id="nsd-diag-db" class="font-bold text-xs text-emerald-600 dark:text-emerald-400 font-mono break-words">None Identified</span>
+
+          <div class="space-y-1.5 font-sans text-xs">
+
+            <div id="wrapperCsLocalDisks" class="border border-slate-200 rounded-lg overflow-hidden bg-white" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secCsLocalDisks')" class="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-50 transition">
+                <span class="font-medium text-teal-950 flex items-center gap-2">
+                  <span id="arrow-secCsLocalDisks" class="text-teal-700 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-teal-900/60 underline-offset-2">Disk Information (System Data -&gt; Local Disks)</span>
+                </span>
+              </button>
+              <div id="secCsLocalDisks" class="hidden p-3 bg-white border-t border-slate-200">
+                <pre id="content-secCsLocalDisks" class="whitespace-pre-wrap break-words select-text max-h-96 overflow-y-auto terminal-scroll p-3 bg-slate-50 rounded border border-slate-200 font-mono text-[11px] text-slate-800">No Disk Information</pre>
+              </div>
+            </div>
+
+            <div id="wrapperCsSystemInfo" class="border border-slate-200 rounded-lg overflow-hidden bg-white" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secCsSystemInfo')" class="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-50 transition">
+                <span class="font-medium text-teal-950 flex items-center gap-2">
+                  <span id="arrow-secCsSystemInfo" class="text-teal-700 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-teal-900/60 underline-offset-2">System Information (System Data -&gt; System Info)</span>
+                </span>
+              </button>
+              <div id="secCsSystemInfo" class="hidden p-3 bg-white border-t border-slate-200">
+                <pre id="content-secCsSystemInfo" class="whitespace-pre-wrap break-words select-text max-h-96 overflow-y-auto terminal-scroll p-3 bg-slate-50 rounded border border-slate-200 font-mono text-[11px] text-slate-800">No System Information</pre>
+              </div>
+            </div>
+
+            <div id="wrapperCsUserEnvironment" class="border border-slate-200 rounded-lg overflow-hidden bg-white" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secCsUserEnvironment')" class="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-50 transition">
+                <span class="font-medium text-teal-950 flex items-center gap-2">
+                  <span id="arrow-secCsUserEnvironment" class="text-teal-700 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-teal-900/60 underline-offset-2">User Environment (System Data -&gt; Environment -&gt; User Environment)</span>
+                </span>
+              </button>
+              <div id="secCsUserEnvironment" class="hidden p-3 bg-white border-t border-slate-200">
+                <pre id="content-secCsUserEnvironment" class="whitespace-pre-wrap break-words select-text max-h-96 overflow-y-auto terminal-scroll p-3 bg-slate-50 rounded border border-slate-200 font-mono text-[11px] text-slate-800">No User Environment</pre>
+              </div>
+            </div>
+
+            <div id="wrapperCsNotesIni" class="border border-slate-200 rounded-lg overflow-hidden bg-white" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secCsNotesIni')" class="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-50 transition">
+                <span class="font-medium text-teal-950 flex items-center gap-2">
+                  <span id="arrow-secCsNotesIni" class="text-teal-700 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-teal-900/60 underline-offset-2">Notes.ini</span>
+                </span>
+                <span id="badge-secCsNotesIni" class="text-[10px] px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 font-mono">0 parameters</span>
+              </button>
+              <div id="secCsNotesIni" class="hidden p-4 bg-white border-t border-slate-200 font-sans text-xs text-slate-800 space-y-3">
+                <div class="flex items-center justify-between flex-wrap gap-2 pb-1 border-b border-slate-100">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-[11px] text-slate-500 font-medium">Notes.ini configuration parameters:</span>
+                    <span id="notesIniPathBadge" class="hidden text-[10px] font-mono text-teal-800 bg-teal-50 px-2 py-0.5 rounded border border-teal-200"></span>
+                    <div class="relative">
+                      <i class="fa-solid fa-filter text-slate-400 text-[10px] absolute left-2 top-1/2 -translate-y-1/2"></i>
+                      <input type="text" id="filterNotesIniInput" oninput="filterNotesIniTable()" placeholder="Search parameter or value..." class="pl-6 pr-2 py-0.5 text-[11px] bg-slate-50 border border-slate-200 rounded font-mono text-slate-700 focus:outline-none focus:border-teal-500 w-44" />
+                    </div>
+                  </div>
+                  <div class="flex rounded-md bg-slate-100 p-0.5 text-[11px] font-medium border border-slate-200">
+                    <button id="btnNotesIniTable" type="button" onclick="setNotesIniViewMode('table')" class="px-2.5 py-0.5 rounded bg-white text-teal-950 font-semibold shadow-xs transition">Table View</button>
+                    <button id="btnNotesIniRaw" type="button" onclick="setNotesIniViewMode('raw')" class="px-2.5 py-0.5 rounded text-slate-500 hover:text-slate-800 transition">Raw LND Dump</button>
+                  </div>
+                </div>
+                <div id="table-secCsNotesIni" class="overflow-x-auto max-h-96 overflow-y-auto terminal-scroll"></div>
+                <pre id="content-secCsNotesIni" class="hidden whitespace-pre-wrap select-text max-h-96 overflow-y-auto terminal-scroll p-3 bg-slate-50 rounded border border-slate-200 font-mono text-[12px] text-slate-800"></pre>
+              </div>
+            </div>
+
+            <div id="wrapperCsLastLog" class="border border-slate-200 rounded-lg overflow-hidden bg-white" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secCsLastLog')" class="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-50 transition">
+                <span class="font-medium text-teal-950 flex items-center gap-2">
+                  <span id="arrow-secCsLastLog" class="text-teal-700 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-teal-900/60 underline-offset-2">Last log entries</span>
+                </span>
+                <span id="badge-secCsLastLog" class="text-[10px] px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 font-mono">0 lines</span>
+              </button>
+              <div id="secCsLastLog" class="hidden p-3 bg-white border-t border-slate-200 font-mono text-[12px] text-slate-800">
+                <pre id="content-secCsLastLog" class="whitespace-pre-wrap select-text max-h-72 overflow-y-auto terminal-scroll p-2 bg-slate-50 rounded border border-slate-200"></pre>
+              </div>
+            </div>
+
+            <div id="wrapperCsMemory" class="border border-slate-200 rounded-lg overflow-hidden bg-white" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secCsMemory')" class="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-50 transition">
+                <span class="font-medium text-teal-950 flex items-center gap-2">
+                  <span id="arrow-secCsMemory" class="text-teal-700 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-teal-900/60 underline-offset-2">Memory</span>
+                </span>
+                <span id="badge-secCsMemory" class="text-[10px] px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 font-mono">0 metrics</span>
+              </button>
+              <div id="secCsMemory" class="hidden p-4 bg-white border-t border-slate-200 font-sans text-xs text-slate-800 space-y-3">
+                <div class="flex items-center justify-between flex-wrap gap-2 pb-1 border-b border-slate-100">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-[11px] text-slate-500 font-medium">Memory Usage &amp; Allocation metrics:</span>
+                    <div class="relative">
+                      <i class="fa-solid fa-filter text-slate-400 text-[10px] absolute left-2 top-1/2 -translate-y-1/2"></i>
+                      <input type="text" id="filterMemoryInput" oninput="filterMemoryTable()" placeholder="Search metric..." class="pl-6 pr-2 py-0.5 text-[11px] bg-slate-50 border border-slate-200 rounded font-sans text-slate-700 focus:outline-none focus:border-teal-500 w-44" />
+                    </div>
+                  </div>
+                  <div class="flex rounded-md bg-slate-100 p-0.5 text-[11px] font-medium border border-slate-200">
+                    <button id="btnMemoryTable" type="button" onclick="setMemoryViewMode('table')" class="px-2.5 py-0.5 rounded bg-white text-teal-950 font-semibold shadow-xs transition">Table View</button>
+                    <button id="btnMemoryRaw" type="button" onclick="setMemoryViewMode('raw')" class="px-2.5 py-0.5 rounded text-slate-500 hover:text-slate-800 transition">Raw LND Dump</button>
+                  </div>
+                </div>
+                <div id="table-secCsMemory" class="overflow-x-auto max-h-96 overflow-y-auto terminal-scroll"></div>
+                <pre id="content-secCsMemory" class="hidden whitespace-pre-wrap select-text max-h-96 overflow-y-auto terminal-scroll p-3 bg-slate-50 rounded border border-slate-200 font-mono text-[12px] text-slate-800"></pre>
+              </div>
+            </div>
+
+            <div id="wrapperCsProcessList" class="border border-slate-200 rounded-lg overflow-hidden bg-white" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secCsProcessList')" class="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-50 transition">
+                <span class="font-medium text-teal-950 flex items-center gap-2">
+                  <span id="arrow-secCsProcessList" class="text-teal-700 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-teal-900/60 underline-offset-2">Process List (System Data -&gt; Processes)</span>
+                </span>
+                <span id="badge-secCsProcessList" class="text-[10px] px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 font-mono">0 tasks</span>
+              </button>
+              <div id="secCsProcessList" class="hidden p-4 bg-white border-t border-slate-200 font-sans text-xs text-slate-800 space-y-3">
+                <div class="flex items-center justify-between flex-wrap gap-2 pb-1 border-b border-slate-100">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-[11px] text-slate-500 font-medium">Extracted from <code class="font-mono text-teal-700 font-semibold">System Data -&gt; Processes</code>:</span>
+                    <div class="relative">
+                      <i class="fa-solid fa-filter text-slate-400 text-[10px] absolute left-2 top-1/2 -translate-y-1/2"></i>
+                      <input type="text" id="filterProcessListInput" oninput="filterProcessListTable()" placeholder="Search PID, Command, UID..." class="pl-6 pr-2 py-0.5 text-[11px] bg-slate-50 border border-slate-200 rounded font-sans text-slate-700 focus:outline-none focus:border-teal-500 w-48" />
+                    </div>
+                  </div>
+                  <div class="flex rounded-md bg-slate-100 p-0.5 text-[11px] font-medium border border-slate-200">
+                    <button id="btnProcListTable" type="button" onclick="setProcessListViewMode('table')" class="px-2.5 py-0.5 rounded bg-white text-teal-950 font-semibold shadow-xs transition">Table View</button>
+                    <button id="btnProcListRaw" type="button" onclick="setProcessListViewMode('raw')" class="px-2.5 py-0.5 rounded text-slate-500 hover:text-slate-800 transition">Raw LND Dump</button>
+                  </div>
+                </div>
+                <div id="table-secCsProcessList" class="overflow-x-auto"></div>
+                <div id="content-secCsProcessList" class="hidden whitespace-pre font-mono text-[12px] leading-relaxed select-text overflow-x-auto p-2 bg-slate-50 rounded border border-slate-200 max-h-72 overflow-y-auto"></div>
+              </div>
+            </div>
+
+            <div id="wrapperCsServerInfos" class="border border-slate-200 rounded-lg overflow-hidden bg-white" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secCsServerInfos')" class="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-50 transition">
+                <span class="font-medium text-teal-950 flex items-center gap-2">
+                  <span id="arrow-secCsServerInfos" class="text-teal-700 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-teal-900/60 underline-offset-2">Server Infos</span>
+                </span>
+                <span id="badge-secCsServerInfos" class="text-[10px] px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 font-mono">Extracted</span>
+              </button>
+              <div id="secCsServerInfos" class="hidden p-4 bg-white border-t border-slate-200 font-sans text-xs text-slate-800 space-y-3">
+                <div class="flex items-center justify-between flex-wrap gap-2 pb-1 border-b border-slate-100">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-[11px] text-slate-500 font-medium">Server Configuration &amp; System Info:</span>
+                    <div class="relative">
+                      <i class="fa-solid fa-filter text-slate-400 text-[10px] absolute left-2 top-1/2 -translate-y-1/2"></i>
+                      <input type="text" id="filterServerInfoInput" oninput="filterServerInfoTable()" placeholder="Search parameter or value..." class="pl-6 pr-2 py-0.5 text-[11px] bg-slate-50 border border-slate-200 rounded font-sans text-slate-700 focus:outline-none focus:border-teal-500 w-44" />
+                    </div>
+                  </div>
+                  <div class="flex rounded-md bg-slate-100 p-0.5 text-[11px] font-medium border border-slate-200">
+                    <button id="btnServerInfoTable" type="button" onclick="setServerInfoViewMode('table')" class="px-2.5 py-0.5 rounded bg-white text-teal-950 font-semibold shadow-xs transition">Table View</button>
+                    <button id="btnServerInfoRaw" type="button" onclick="setServerInfoViewMode('raw')" class="px-2.5 py-0.5 rounded text-slate-500 hover:text-slate-800 transition">Raw LND Dump</button>
+                  </div>
+                </div>
+                <div id="table-secCsServerInfos" class="overflow-x-auto max-h-96 overflow-y-auto terminal-scroll"></div>
+                <pre id="content-secCsServerInfos" class="hidden whitespace-pre-wrap select-text max-h-96 overflow-y-auto terminal-scroll p-3 bg-slate-50 rounded border border-slate-200 font-mono text-[12px] text-slate-800"></pre>
+              </div>
+            </div>
+
+            <div id="wrapperCsServerStats" class="border border-slate-200 rounded-lg overflow-hidden bg-white" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secCsServerStats')" class="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-50 transition">
+                <span class="font-medium text-teal-950 flex items-center gap-2">
+                  <span id="arrow-secCsServerStats" class="text-teal-700 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-teal-900/60 underline-offset-2">Server Statistics</span>
+                </span>
+                <span id="badge-secCsServerStats" class="text-[10px] px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 font-mono">0 stats</span>
+              </button>
+              <div id="secCsServerStats" class="hidden p-4 bg-white border-t border-slate-200 font-sans text-xs text-slate-800 space-y-3">
+                <div class="flex items-center justify-between flex-wrap gap-2 pb-1 border-b border-slate-100">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-[11px] text-slate-500 font-medium">Subsystem Metric Diagnostics:</span>
+                    <div class="relative">
+                      <i class="fa-solid fa-filter text-slate-400 text-[10px] absolute left-2 top-1/2 -translate-y-1/2"></i>
+                      <input type="text" id="filterServerStatsInput" oninput="filterServerStatsTable()" placeholder="Filter metric or value..." class="pl-6 pr-2 py-0.5 text-[11px] bg-slate-50 border border-slate-200 rounded font-sans text-slate-700 focus:outline-none focus:border-teal-500 w-44" />
+                    </div>
+                  </div>
+                  <div class="flex rounded-md bg-slate-100 p-0.5 text-[11px] font-medium border border-slate-200">
+                    <button id="btnServerStatsCategorized" type="button" onclick="setServerStatsViewMode('categorized')" class="px-2.5 py-0.5 rounded bg-white text-teal-950 font-semibold shadow-xs transition">Categorized View</button>
+                    <button id="btnServerStatsRaw" type="button" onclick="setServerStatsViewMode('raw')" class="px-2.5 py-0.5 rounded text-slate-500 hover:text-slate-800 transition">Raw LND Dump</button>
+                  </div>
+                </div>
+
+                <div id="statsCategoryPills" class="flex flex-wrap gap-1.5 py-1"></div>
+
+                <div id="table-secCsServerStats" class="space-y-3 max-h-[500px] overflow-y-auto terminal-scroll pr-1"></div>
+                <pre id="content-secCsServerStats" class="hidden whitespace-pre-wrap select-text max-h-96 overflow-y-auto terminal-scroll p-3 bg-slate-50 rounded border border-slate-200 font-mono text-[12px] text-slate-800"></pre>
+              </div>
+            </div>
+
+            <div id="wrapperCsSharedHandleTables" class="border border-slate-200 rounded-lg overflow-hidden bg-white" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secCsSharedHandleTables')" class="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-50 transition">
+                <span class="font-medium text-teal-950 flex items-center gap-2">
+                  <span id="arrow-secCsSharedHandleTables" class="text-teal-700 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-teal-900/60 underline-offset-2">Shared Handle Tables Info</span>
+                </span>
+                <span id="badge-secCsSharedHandleTables" class="text-[10px] px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 font-mono">0 parameters</span>
+              </button>
+              <div id="secCsSharedHandleTables" class="hidden p-4 bg-white border-t border-slate-200 font-sans text-xs text-slate-800 space-y-3">
+                <div class="flex items-center justify-between flex-wrap gap-2 pb-1 border-b border-slate-100">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-[11px] text-slate-500 font-medium">Handle Table Info :: (Shared):</span>
+                    <div class="relative">
+                      <i class="fa-solid fa-filter text-slate-400 text-[10px] absolute left-2 top-1/2 -translate-y-1/2"></i>
+                      <input type="text" id="filterSharedHandleTableInput" oninput="filterSharedHandleTable()" placeholder="Search parameter or value..." class="pl-6 pr-2 py-0.5 text-[11px] bg-slate-50 border border-slate-200 rounded font-sans text-slate-700 focus:outline-none focus:border-teal-500 w-44" />
+                    </div>
+                  </div>
+                  <div class="flex rounded-md bg-slate-100 p-0.5 text-[11px] font-medium border border-slate-200">
+                    <button id="btnSharedHandleTable" type="button" onclick="setSharedHandleTableViewMode('table')" class="px-2.5 py-0.5 rounded bg-white text-teal-950 font-semibold shadow-xs transition">Table View</button>
+                    <button id="btnSharedHandleRaw" type="button" onclick="setSharedHandleTableViewMode('raw')" class="px-2.5 py-0.5 rounded text-slate-500 hover:text-slate-800 transition">Raw LND Dump</button>
+                  </div>
+                </div>
+                <div id="table-secCsSharedHandleTables" class="overflow-x-auto max-h-96 overflow-y-auto terminal-scroll"></div>
+                <pre id="content-secCsSharedHandleTables" class="hidden whitespace-pre-wrap select-text max-h-96 overflow-y-auto terminal-scroll p-3 bg-slate-50 rounded border border-slate-200 font-mono text-[12px] text-slate-800"></pre>
+              </div>
+            </div>
+
+            <div id="wrapperCsSharedMemoryStats" class="border border-slate-200 rounded-lg overflow-hidden bg-white" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secCsSharedMemoryStats')" class="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-50 transition">
+                <span class="font-medium text-teal-950 flex items-center gap-2">
+                  <span id="arrow-secCsSharedMemoryStats" class="text-teal-700 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-teal-900/60 underline-offset-2">Shared Memory Statistics</span>
+                </span>
+                <span id="badge-secCsSharedMemoryStats" class="text-[10px] px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 font-mono">0 pools</span>
+              </button>
+              <div id="secCsSharedMemoryStats" class="hidden p-4 bg-white border-t border-slate-200 font-sans text-xs text-slate-800 space-y-3">
+                <div class="flex items-center justify-between flex-wrap gap-2 pb-1 border-b border-slate-100">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-[11px] text-slate-500 font-medium">Shared Memory Stats :: (Shared):</span>
+                    <div class="relative">
+                      <i class="fa-solid fa-filter text-slate-400 text-[10px] absolute left-2 top-1/2 -translate-y-1/2"></i>
+                      <input type="text" id="filterSharedMemoryStatsInput" oninput="filterSharedMemoryStatsTable()" placeholder="Search pool or parameter..." class="pl-6 pr-2 py-0.5 text-[11px] bg-slate-50 border border-slate-200 rounded font-sans text-slate-700 focus:outline-none focus:border-teal-500 w-44" />
+                    </div>
+                  </div>
+                  <div class="flex rounded-md bg-slate-100 p-0.5 text-[11px] font-medium border border-slate-200">
+                    <button id="btnSharedMemoryStatsTable" type="button" onclick="setSharedMemoryStatsViewMode('table')" class="px-2.5 py-0.5 rounded bg-white text-teal-950 font-semibold shadow-xs transition">Table View</button>
+                    <button id="btnSharedMemoryStatsRaw" type="button" onclick="setSharedMemoryStatsViewMode('raw')" class="px-2.5 py-0.5 rounded text-slate-500 hover:text-slate-800 transition">Raw LND Dump</button>
+                  </div>
+                </div>
+                <div id="table-secCsSharedMemoryStats" class="overflow-x-auto max-h-96 overflow-y-auto terminal-scroll"></div>
+                <pre id="content-secCsSharedMemoryStats" class="hidden whitespace-pre-wrap select-text max-h-96 overflow-y-auto terminal-scroll p-3 bg-slate-50 rounded border border-slate-200 font-mono text-[12px] text-slate-800"></pre>
+              </div>
+            </div>
+
+            <div id="wrapperCsTop10Shared" class="border border-slate-200 rounded-lg overflow-hidden bg-white" data-preview-section>
+              <button type="button" onclick="toggleLndSection('secCsTop10Shared')" class="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-50 transition">
+                <span class="font-medium text-teal-950 flex items-center gap-2">
+                  <span id="arrow-secCsTop10Shared" class="text-teal-700 font-bold transition-transform text-[11px]">&#9654;</span>
+                  <span class="underline decoration-teal-900/60 underline-offset-2">Top 10 Shared Memory Block Usage</span>
+                </span>
+                <span id="badge-secCsTop10Shared" class="text-[10px] px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 font-mono">0 items</span>
+              </button>
+              <div id="secCsTop10Shared" class="hidden p-4 bg-white border-t border-slate-200 font-sans text-xs text-slate-800 space-y-3">
+                <div class="flex items-center justify-between flex-wrap gap-2 pb-1 border-b border-slate-100">
+                  <div class="text-[11px] text-slate-500 font-medium">Shared Memory Block Usage (16 bit Handles &amp; Memhandles):</div>
+                  <div class="flex rounded-md bg-slate-100 p-0.5 text-[11px] font-medium border border-slate-200">
+                    <button id="btnTop10SharedTable" type="button" onclick="setTop10SharedViewMode('table')" class="px-2.5 py-0.5 rounded bg-white text-teal-950 font-semibold shadow-xs transition">Table View</button>
+                    <button id="btnTop10SharedRaw" type="button" onclick="setTop10SharedViewMode('raw')" class="px-2.5 py-0.5 rounded text-slate-500 hover:text-slate-800 transition">Raw LND Dump</button>
+                  </div>
+                </div>
+                <div id="table-secCsTop10Shared" class="space-y-4"></div>
+                <pre id="content-secCsTop10Shared" class="hidden whitespace-pre-wrap select-text max-h-96 overflow-y-auto terminal-scroll p-3 bg-slate-50 rounded border border-slate-200 font-mono text-[12px] text-slate-800"></pre>
+              </div>
+            </div>
+
           </div>
         </div>
 
-        <div>
-          <label for="nsd-analysis-textbox" class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-            Detailed Crash Diagnostics &amp; Recommended Actions
-          </label>
-          <textarea id="nsd-analysis-textbox" readonly rows="10" class="w-full bg-slate-950 text-emerald-400 p-3.5 rounded-xl font-mono text-xs border border-slate-800 focus:outline-none custom-scroll whitespace-pre-wrap break-words break-all max-w-full" placeholder="Click 'Analyze NSD Crash' to extract panic diagnostics..."></textarea>
+        <!-- Debug Tab Content: Placeholder for customer-side recommendations & debug parameters -->
+        <div id="tabContentDebug" class="hidden p-4 sm:p-5 text-slate-800 space-y-4">
+          <div class="p-3.5 rounded-xl border border-amber-200 bg-amber-50/60 flex items-center justify-between flex-wrap gap-3">
+            <div class="flex items-center gap-2.5">
+              <div class="w-8 h-8 rounded-lg bg-amber-600 text-white flex items-center justify-center text-sm shadow-sm">
+                <i class="fa-solid fa-lightbulb"></i>
+              </div>
+              <div>
+                <span class="text-xs font-bold text-amber-950 block">Customer Debug &amp; Action Plan Engine</span>
+                <span class="text-[11px] text-amber-800">Synthesizes targeted notes.ini debug parameters, diagnostic procedures, and ready-to-send support recommendations based on your HCL/IBM Domino reference catalog.</span>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <button type="button" onclick="copyNotesIniBlockOnly()" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium shadow-sm transition flex items-center gap-1.5 border border-slate-700">
+                <i class="fa-solid fa-sliders text-teal-400"></i>
+                <span>Copy notes.ini Block</span>
+              </button>
+              <button type="button" onclick="copyCustomerDebugInstructions()" class="text-xs px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-600 text-white font-medium shadow-sm transition flex items-center gap-1.5">
+                <i class="fa-regular fa-copy"></i>
+                <span>Copy Customer Ticket Plan</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Diagnostic Synthesis Overview Card -->
+          <div id="wrapperDebugSynthesis" class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2" data-preview-section>
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <div class="flex items-center gap-2">
+                <span id="debugSynthesizedTask" class="text-xs font-mono font-bold px-2 py-0.5 rounded bg-purple-100 text-purple-900 border border-purple-200">Target Task: --</span>
+                <span id="debugSynthesizedCondition" class="text-xs font-mono font-bold px-2 py-0.5 rounded bg-slate-200 text-slate-800">Pattern: --</span>
+              </div>
+              <span id="debugParamCountBadge" class="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-teal-100 text-teal-900">0 parameters recommended</span>
+            </div>
+            <div id="debugSynthesisRationale" class="text-xs font-bold text-slate-900 leading-snug">--</div>
+            <div id="debugSynthesisDetailedAdvice" class="text-xs text-slate-600 leading-relaxed">--</div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <!-- Dynamic Incident Recommendations -->
+            <div id="wrapperDebugActionPlan" class="border border-slate-200 rounded-xl p-4 bg-white shadow-xs space-y-3" data-preview-section>
+              <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+                <span class="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                  <i class="fa-solid fa-clipboard-list text-amber-600"></i> Step-by-Step Customer Action Plan
+                </span>
+                <span id="debugTargetTypeBadge" class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold uppercase">Incident: --</span>
+              </div>
+
+              <div id="debugIncidentSuggestionsContainer" class="space-y-2 text-xs">
+                <!-- Dynamically populated based on synthesized action steps -->
+              </div>
+            </div>
+
+            <!-- Recommended Notes.ini Debug Parameters Table & Ready-to-paste Block -->
+            <div id="wrapperDebugParameters" class="border border-slate-200 rounded-xl p-4 bg-white shadow-xs space-y-3" data-preview-section>
+              <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+                <span class="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                  <i class="fa-solid fa-sliders text-teal-600"></i> Recommended Notes.ini Debug Parameters
+                </span>
+                <span class="text-[10px] text-slate-400 font-medium">Auto-targeted to active incident</span>
+              </div>
+
+              <div id="debugParamsTableContainer" class="overflow-x-auto max-h-64 overflow-y-auto terminal-scroll">
+                <table class="w-full text-left font-sans text-xs border border-slate-200 rounded-lg overflow-hidden">
+                  <thead class="bg-slate-100 text-slate-700 font-semibold text-[10px] uppercase sticky top-0">
+                    <tr>
+                      <th class="p-2">Parameter</th>
+                      <th class="p-2">Value</th>
+                      <th class="p-2">Purpose / Scope</th>
+                    </tr>
+                  </thead>
+                  <tbody id="debugParamsTableBody" class="divide-y divide-slate-100 font-mono text-[11px]">
+                    <!-- Dynamically populated with relevant Domino debug flags -->
+                  </tbody>
+                </table>
+              </div>
+
+              <div class="space-y-1 pt-1">
+                <div class="flex items-center justify-between text-[11px] text-slate-500 font-medium">
+                  <span>Ready-to-Paste notes.ini Block:</span>
+                  <button type="button" onclick="copyNotesIniBlockOnly()" class="text-[10px] text-teal-700 hover:text-teal-900 font-semibold flex items-center gap-1">
+                    <i class="fa-regular fa-copy"></i> Copy Snippet
+                  </button>
+                </div>
+                <pre id="debugNotesIniSnippetBlock" class="text-[11px] font-mono text-purple-950 bg-slate-50 p-2.5 rounded-lg border border-slate-200 overflow-x-auto select-text max-h-28 overflow-y-auto"></pre>
+              </div>
+            </div>
+          </div>
+
+          <!-- Domino Debug Catalog Browser & Custom Notes -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <!-- Debug Catalog Browser -->
+            <div id="wrapperDebugCatalog" class="border border-slate-200 rounded-xl p-4 bg-white shadow-xs space-y-3" data-preview-section>
+              <div class="flex items-center justify-between border-b border-slate-100 pb-2 flex-wrap gap-2">
+                <div class="flex items-center gap-1.5">
+                  <i class="fa-solid fa-book-bookmark text-indigo-600 text-xs"></i>
+                  <span class="text-xs font-bold uppercase tracking-wider text-slate-700">Domino Debug Catalog Browser</span>
+                </div>
+                <div class="relative">
+                  <i class="fa-solid fa-filter text-slate-400 text-[10px] absolute left-2 top-1/2 -translate-y-1/2"></i>
+                  <input type="text" id="filterCatalogParamInput" oninput="filterCatalogTable()" placeholder="Search catalog parameter or task..." class="pl-6 pr-2 py-0.5 text-[11px] bg-slate-50 border border-slate-200 rounded font-sans text-slate-700 focus:outline-none focus:border-indigo-500 w-48" />
+                </div>
+              </div>
+              <div class="overflow-x-auto max-h-60 overflow-y-auto terminal-scroll">
+                <table class="w-full text-left font-sans text-xs border border-slate-200 rounded-lg overflow-hidden">
+                  <thead class="bg-slate-100 text-slate-700 font-semibold text-[10px] uppercase sticky top-0">
+                    <tr>
+                      <th class="p-2">Category</th>
+                      <th class="p-2">Parameter</th>
+                      <th class="p-2">Values</th>
+                      <th class="p-2 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="catalogTableBody" class="divide-y divide-slate-100 font-mono text-[11px]">
+                    <!-- Dynamically populated from DOMINO_DEBUG_CATALOG -->
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Custom Notes / Additional Instructions Placeholder Card -->
+            <div id="wrapperDebugCustomerNotes" class="border border-slate-200 rounded-xl p-4 bg-white shadow-xs space-y-2 flex flex-col" data-preview-section>
+              <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+                <span class="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                  <i class="fa-solid fa-pen-to-square text-indigo-600"></i> Customer Ticket Draft / Additional Guidance
+                </span>
+                <span class="text-[10px] text-slate-400">Included in exported action plan</span>
+              </div>
+              <textarea id="debugCustomNotes" rows="8" placeholder="Enter custom customer suggestions, support case notes, or action items here..." class="w-full flex-1 bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs font-sans text-slate-800 placeholder-slate-400 focus:outline-none focus:border-amber-500"></textarea>
+            </div>
+          </div>
         </div>
+
       </div>
 
-      <!-- Hierarchy Grid -->
-      <div id="nsd-hierarchy-grid" class="grid grid-cols-1 lg:grid-cols-4 gap-6 h-[72vh] min-h-[500px]">
-        <div class="lg:col-span-1 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col overflow-hidden min-w-0">
-          <div class="p-3 bg-slate-100 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 font-semibold text-xs flex justify-between items-center text-slate-700 dark:text-slate-200">
-            <span>NSD Hierarchy Tree</span>
-            <span id="os-display" class="text-[10px] font-bold bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 px-2 py-0.5 rounded-full border border-amber-200 dark:border-amber-900 shrink-0">OS: Pending</span>
-          </div>
-          
-          <div class="p-3 border-b border-slate-200 dark:border-slate-700 space-y-2">
-            <div class="relative">
-              <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-slate-400 text-xs"></i>
-              <input type="text" id="nsd-search-input" placeholder="Filter sections, threads, stacks..." class="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500">
-            </div>
-            <div class="flex justify-between items-center text-[11px] text-amber-600 dark:text-amber-400 font-medium">
-              <div class="space-x-2">
-                <button id="nsd-expand-all-btn" class="hover:underline">Expand All</button>
-                <span class="text-slate-300 dark:text-slate-600">&bull;</span>
-                <button id="nsd-collapse-all-btn" class="hover:underline">Collapse All</button>
-              </div>
-              <span id="nsd-node-count-badge" class="text-[10px] font-mono text-slate-400">0 items</span>
-            </div>
-          </div>
+    </div>
 
-          <div id="nsd-tree-container" class="tree-container p-2 overflow-y-auto flex-grow text-xs font-mono max-w-full">
-            <div id="nsd-tree-placeholder" class="text-slate-400 dark:text-slate-500 p-6 text-center text-xs">
-              Load an NSD log file to parse section hierarchy...
-            </div>
-          </div>
-        </div>
 
-        <div class="lg:col-span-3 bg-slate-900 rounded-2xl border border-slate-800 shadow-sm flex flex-col overflow-hidden min-w-0">
-          <div class="p-3 bg-slate-800/90 border-b border-slate-700 font-mono text-xs flex justify-between items-center text-slate-300 min-w-0">
-            <span id="nsd-content-title" class="font-bold text-amber-400 truncate pr-2">Section Viewer</span>
-            <div class="flex items-center space-x-2 shrink-0">
-              <button onclick="copyCurrentNsdSection()" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded text-[11px] font-mono border border-slate-700 flex items-center space-x-1 transition">
-                <i class="fa-solid fa-copy text-[10px]"></i>
-                <span>Copy Section</span>
-              </button>
-              <span id="nsd-file-name-display" class="truncate text-slate-400 text-[11px] max-w-[200px]">No file loaded</span>
-            </div>
-          </div>
-          <div class="p-4 overflow-y-auto flex-grow bg-slate-950 text-slate-200 font-mono text-xs leading-relaxed max-w-full">
-            <pre id="nsd-content-view" class="whitespace-pre-wrap break-words break-all max-w-full">Select any section or thread stack from the hierarchy tree to inspect contents.</pre>
-          </div>
-        </div>
       </div>
     </section>
 
@@ -1882,6 +2728,7 @@
     </div>
   </div>
 
+  <script src="nsd_analyzer.js"></script>
   <script src="script.js"></script>
   <!-- Application functions are maintained in script.js. -->
 </body>

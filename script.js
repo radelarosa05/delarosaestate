@@ -373,10 +373,21 @@
     function cleanTabMemory(tabId) {
       switch (tabId) {
         case 'nsd':
-          if (parsedNsdStructure || nsdRawContent || multiNsdBatchData.length > 0) {
+          if (parsedNsdStructure || nsdRawContent || multiNsdBatchData.length > 0 || currentAnalysisData) {
             parsedNsdStructure = null;
             nsdRawContent = null;
             multiNsdBatchData = [];
+            currentAnalysisData = null;
+            nsdThreadTaskMap = {};
+            filterCatalogTable();
+            document.getElementById('uploadView')?.classList.remove('hidden');
+            document.getElementById('loaderView')?.classList.add('hidden');
+            document.getElementById('resultsView')?.classList.add('hidden');
+            const rawLogInput = document.getElementById('rawLogInput');
+            if (rawLogInput) rawLogInput.value = '';
+            const fileInput = document.getElementById('fileInput');
+            if (fileInput) fileInput.value = '';
+            document.getElementById('btnNewUpload')?.classList.add('hidden');
             const treeContainer = document.getElementById('nsd-tree-container');
             if (treeContainer) treeContainer.innerHTML = `<div id="nsd-tree-placeholder" class="text-slate-400 p-6 text-center text-xs">Load an NSD log file to parse section hierarchy...</div>`;
             const nsdView = document.getElementById('nsd-content-view');
@@ -1539,6 +1550,7 @@
     function updateMemoryStatusWidget() {
       let loadedCount = 0;
       if (parsedNsdStructure) loadedCount++;
+      if (currentAnalysisData) loadedCount++;
       if (consoleThreadsData) loadedCount++;
       if (currentStats || processedLogContent || semalyzerStats) loadedCount++;
       if (rawHttpThreads && rawHttpThreads.length > 0) loadedCount++;
@@ -2569,7 +2581,6 @@
 
       function buildSearchIndex(node) {
         node.searchString = `${node.title || ''} ${node.fullTitle || ''} ${node.badge || ''}`.toLowerCase();
-        node.rawTextLower = node.lines ? node.lines.join('\n').toLowerCase() : '';
         if (node.children) {
           node.children.forEach(buildSearchIndex);
         }
@@ -2960,23 +2971,24 @@
         return;
       }
 
-      const escapedTerm = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const regex = new RegExp(escapedTerm, 'gi');
       let matchedCount = 0;
+
+      function countOccurrences(text) {
+        let count = 0;
+        let index = text.indexOf(term);
+        while (index !== -1) {
+          count++;
+          index = text.indexOf(term, index + term.length);
+        }
+        return count;
+      }
 
       function evaluateNode(wrapper) {
         const node = wrapper._nodeRef;
         if (!node) return { selfMatches: false, anyChildMatches: false };
 
-        const titleMatches = node.searchString && node.searchString.includes(term);
-        const contentMatches = node.rawTextLower && node.rawTextLower.includes(term);
-
-        let selfHits = 0;
-        if (titleMatches || contentMatches) {
-          const tMatches = (node.searchString.match(regex) || []).length;
-          const cMatches = (node.rawTextLower.match(regex) || []).length;
-          selfHits = tMatches + cMatches;
-        }
+        const selfHits = countOccurrences(node.searchString || '') +
+          (node.lines || []).reduce((count, line) => count + countOccurrences(line.toLowerCase()), 0);
 
         const selfMatches = selfHits > 0;
         if (selfMatches) matchedCount++;

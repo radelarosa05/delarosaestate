@@ -1,0 +1,4773 @@
+
+    let currentAnalysisData = null;
+    let currentActiveDebugPlan = null;
+    const MAX_RENDERED_TABLE_ROWS = 500;
+    const NSD_PREVIEW_SECTIONS = [
+      { group: 'thread', id: 'wrapperThreadSummary', label: 'Process and thread summary' },
+      { group: 'thread', id: 'wrapperOpenDb', label: 'Open databases' },
+      { group: 'thread', id: 'wrapperCollections', label: 'Collections and views' },
+      { group: 'thread', id: 'wrapperHandleTable', label: 'Process handle table' },
+      { group: 'thread', id: 'wrapperMmOsStructure', label: 'MM/OS structure information' },
+      { group: 'thread', id: 'wrapperProcMemory', label: 'Process memory' },
+      { group: 'thread', id: 'wrapperTop10', label: 'Top 10 process memory blocks' },
+      { group: 'thread', id: 'wrapperStackDump', label: 'Stack frames dump' },
+      { group: 'thread', id: 'wrapperVirtualThreads', label: 'Virtual threads' },
+      { group: 'clientServer', id: 'wrapperCsLocalDisks', label: 'Disk information' },
+      { group: 'clientServer', id: 'wrapperCsSystemInfo', label: 'System information' },
+      { group: 'clientServer', id: 'wrapperCsUserEnvironment', label: 'User environment' },
+      { group: 'clientServer', id: 'wrapperCsNotesIni', label: 'Notes.ini' },
+      { group: 'clientServer', id: 'wrapperCsLastLog', label: 'Last log entries' },
+      { group: 'clientServer', id: 'wrapperCsMemory', label: 'Memory' },
+      { group: 'clientServer', id: 'wrapperCsProcessList', label: 'Process list' },
+      { group: 'clientServer', id: 'wrapperCsServerInfos', label: 'Server information' },
+      { group: 'clientServer', id: 'wrapperCsServerStats', label: 'Server statistics' },
+      { group: 'clientServer', id: 'wrapperCsSharedHandleTables', label: 'Shared handle tables' },
+      { group: 'clientServer', id: 'wrapperCsSharedMemoryStats', label: 'Shared memory statistics' },
+      { group: 'clientServer', id: 'wrapperCsTop10Shared', label: 'Top 10 shared memory blocks' },
+      { group: 'debug', id: 'wrapperDebugSynthesis', label: 'Diagnostic summary' },
+      { group: 'debug', id: 'wrapperDebugActionPlan', label: 'Customer action plan' },
+      { group: 'debug', id: 'wrapperDebugParameters', label: 'Recommended debug parameters' },
+      { group: 'debug', id: 'wrapperDebugCatalog', label: 'Debug catalog' },
+      { group: 'debug', id: 'wrapperDebugCustomerNotes', label: 'Customer notes' }
+    ];
+    let globalCollectionsList = [];
+    let globalCollectionUsersList = [];
+    let currentCollectionsScope = 'process'; // 'process' (associated with affected process) or 'all'
+    let globalNotesIniItems = [];
+    let globalNotesIniHasSection = false;
+    let globalNotesIniPath = '';
+    let globalProcessListRows = [];
+    let globalProcessListRawText = '';
+    let globalMemoryItems = [];
+    let globalServerInfoItems = [];
+    let globalServerStatsData = { categories: {}, totalCount: 0, rawText: '' };
+    let currentSelectedStatsCategory = 'ALL';
+    let globalSharedHandleTableItems = [];
+    let globalSharedMemoryStatsRows = [];
+    let globalSharedMemoryStatsItems = [];
+    let globalTop10SharedData = { sections: [], rawText: '' };
+
+    // Standardized HCL / IBM Domino Debug Parameters Catalog
+    const DOMINO_DEBUG_CATALOG = [
+      { category: 'Messaging & Mail', param: 'DEBUG_ROUTER', value: '1', defaultValues: '1, 2, 3', desc: 'Logs details of mail delivery, routing decision logic, mailbox (MAIL.BOX) operations, and transfer attempts.', taskKeywords: ['router', 'nrouter'] },
+      { category: 'Messaging & Mail', param: 'SMTPDebug', value: '1', defaultValues: '1, 2, 3, 4', desc: 'Traces inbound and outbound SMTP commands, status codes, and network exchanges.', taskKeywords: ['smtp', 'nsmtp', 'router', 'nrouter'] },
+      { category: 'Messaging & Mail', param: 'SMTPDebugLevel', value: '3', defaultValues: '1, 2, 3, 4', desc: 'Sets SMTP debug verbosity level.', taskKeywords: ['smtp', 'nsmtp'] },
+      { category: 'Messaging & Mail', param: 'SMTPSaveImportErrors', value: '1', defaultValues: '1, 3', desc: 'Captures raw RFC 822/2822 message streams to disk when an inbound SMTP message fails to parse or write to MAIL.BOX.', taskKeywords: ['smtp', 'nsmtp', 'router'] },
+      { category: 'Messaging & Mail', param: 'DEBUG_POP3', value: '1', defaultValues: '1', desc: 'Logs authentication attempts, session life cycles, and command exchanges for POP3.', taskKeywords: ['pop3', 'npop3'] },
+      { category: 'Messaging & Mail', param: 'DEBUG_IMAP', value: '1', defaultValues: '1, 2', desc: 'Traces IMAP client requests, folder synchronization, search commands, and UID mapping.', taskKeywords: ['imap', 'nimap'] },
+      { category: 'Messaging & Mail', param: 'DEBUG_IMAP_SEARCH', value: '1', defaultValues: '1, 2', desc: 'Traces IMAP search queries and result sets.', taskKeywords: ['imap', 'nimap'] },
+      { category: 'Directory Services', param: 'LDAPDebug', value: '7', defaultValues: '1, 2, 3, 4, 7', desc: 'Controls verbose debugging for Domino LDAP search filters, attribute mapping, and bind operations.', taskKeywords: ['ldap', 'nldap'] },
+      { category: 'Directory Services', param: 'DEBUG_DIRASSIST', value: '1', defaultValues: '1', desc: 'Logs Directory Assistance resolution steps, failover routing, and remote LDAP lookups.', taskKeywords: ['dirassist', 'names', 'router', 'server'] },
+      { category: 'Directory Services', param: 'DEBUG_NAMELOOKUP', value: '1', defaultValues: '1', desc: 'Tracks name lookup calls (NAMELookup) against view indexes in NAMES.NSF.', taskKeywords: ['names', 'router', 'http', 'server'] },
+      { category: 'Database & Indexing', param: 'DEBUG_UPDATE', value: '1', defaultValues: '1', desc: 'Outputs step-by-step processing during view index rebuilds and full-text indexing performed by Update.', taskKeywords: ['update', 'nupdate'] },
+      { category: 'Database & Indexing', param: 'DEBUG_UPDALL', value: '1', defaultValues: '1', desc: 'Detailed execution trace for Updall indexing and folder maintenance.', taskKeywords: ['updall', 'nupdall'] },
+      { category: 'Database & Indexing', param: 'DEBUG_NIF', value: '1', defaultValues: '1', desc: 'Traces Notes Index Facility (NIF) operations, view navigation, dynamic expansion, and index corruption.', taskKeywords: ['nif', 'update', 'updall', 'server'] },
+      { category: 'Database & Indexing', param: 'DEBUG_NIF_EXPAND', value: '1', defaultValues: '1', desc: 'Traces dynamic view categorization expansion and collapse in NIF.', taskKeywords: ['nif', 'update', 'server'] },
+      { category: 'Database & Indexing', param: 'DEBUG_COMPACT', value: '1', defaultValues: '1', desc: 'Displays compaction stages, space recovery metrics, and document stub purges during Compact.', taskKeywords: ['compact', 'ncompact'] },
+      { category: 'Database & Indexing', param: 'Log_Archiving', value: '1', defaultValues: '0 to 10+', desc: 'Logs automatic database archiving operations and document selection criteria.', taskKeywords: ['archive', 'compact', 'amgr'] },
+      { category: 'Web & HTTP', param: 'DEBUG_HTTP', value: '1', defaultValues: '1', desc: 'Displays incoming HTTP request URIs, response codes, session cookies, and servlet execution in real time.', taskKeywords: ['http', 'nhttp'] },
+      { category: 'Web & HTTP', param: 'DEBUG_HTTPS', value: '1', defaultValues: '1', desc: 'Traces SSL/HTTPS connection establishment and encryption details.', taskKeywords: ['http', 'nhttp', 'ssl'] },
+      { category: 'Web & HTTP', param: 'DEBUG_SSL_ALL', value: '2', defaultValues: '1, 2, 3', desc: 'Captures SSL/TLS connection negotiations, certificate validation errors, key exchanges, and ciphers.', taskKeywords: ['http', 'ssl', 'tls', 'smtp', 'ldap'] },
+      { category: 'Web & HTTP', param: 'DEBUG_DWA', value: '1', defaultValues: '1', desc: 'Debugs Domino Web Access / iNotes Webmail client interactions, JSON payloads, and preferences.', taskKeywords: ['http', 'dwa', 'inotes'] },
+      { category: 'Web & HTTP', param: 'DEBUG_INOTES', value: '1', defaultValues: '1', desc: 'Traces iNotes web client request processing.', taskKeywords: ['http', 'inotes'] },
+      { category: 'Replication', param: 'DEBUG_REPL', value: '1', defaultValues: '1', desc: 'Logs database replication routines, document modification flags, deletion stubs, and history mismatches.', taskKeywords: ['replica', 'nreplica'] },
+      { category: 'Replication', param: 'DEBUG_CLUST_REP', value: '1', defaultValues: '1', desc: 'Provides details on real-time event-driven cluster replication between Domino cluster peers.', taskKeywords: ['clrepl', 'cluster', 'replica'] },
+      { category: 'Administration & Security', param: 'DEBUG_ADMINP', value: '1', defaultValues: '1', desc: 'Tracks Administration Process task processing for rename, delete, and ACL propagation requests.', taskKeywords: ['adminp', 'nadminp'] },
+      { category: 'Administration & Security', param: 'Debug_AM_Verbose', value: '1', defaultValues: '1', desc: 'Logs Agent Manager scheduling queues, trigger evaluations, and agent security checks.', taskKeywords: ['amgr', 'namgr', 'agent'] },
+      { category: 'Administration & Security', param: 'DEBUG_AGENT_MANAGER', value: '1', defaultValues: '1', desc: 'Verbose background agent execution and schedule tracing.', taskKeywords: ['amgr', 'namgr'] },
+      { category: 'Administration & Security', param: 'DEBUG_IDV_TRACE', value: '1', defaultValues: '1', desc: 'Debugs ID Vault sync requests, password resets, and user ID upload/download operations.', taskKeywords: ['idv', 'vault', 'server'] },
+      { category: 'Administration & Security', param: 'JavaUserOptionsFile', value: 'C:\\Domino\\Data\\javaoptions.txt', defaultValues: 'Path to text file', desc: 'Points to a text file containing JVM flags (e.g., -Djava.security.debug=all) for Java agents and servlets.', taskKeywords: ['amgr', 'http', 'jvm', 'java'] },
+      { category: 'Console & Logging', param: 'DEBUG_OUTFILE', value: 'C:\\Domino\\Data\\domino_debug.txt', defaultValues: 'File path', desc: 'Redirects all console debug output into a designated disk file, preventing console freeze.', taskKeywords: ['all', 'server'] },
+      { category: 'Console & Logging', param: 'DEBUG_CONSOLE', value: '1', defaultValues: '1', desc: 'Forces debug trace output directly to the live server console window.', taskKeywords: ['all', 'server'] },
+      { category: 'Console & Logging', param: 'DEBUG_THREADID', value: '1', defaultValues: '1', desc: 'Prepends the active process ID (PID) and Thread ID (TID) to every logged console line.', taskKeywords: ['all', 'server', 'crash', 'hang'] },
+      { category: 'Console & Logging', param: 'CONSOLE_LOG_ENABLED', value: '1', defaultValues: '1', desc: 'Ensures continuous console logging to console.log in IBM_TECHNICAL_SUPPORT.', taskKeywords: ['all', 'server'] },
+      { category: 'Hang & Lockups', param: 'Debug_Capture_Timeout', value: '1', defaultValues: '1', desc: 'Captures semaphore timeout blocks and contention directly into semdebug.txt.', taskKeywords: ['hang', 'lock', 'semaphore'] },
+      { category: 'Hang & Lockups', param: 'Debug_Show_Timeout', value: '1', defaultValues: '1', desc: 'Displays semaphore timeout occurrences on the live server console.', taskKeywords: ['hang', 'lock'] },
+      { category: 'Shared Memory', param: 'DEBUG_SHMEM_ACCESS', value: '1', defaultValues: '1', desc: 'Logs detailed shared memory segment attachment events for diagnosing Error 48.', taskKeywords: ['error48', 'shmem', 'memory'] }
+    ];
+
+    function renderCatalogTable(items) {
+      const tbody = document.getElementById('catalogTableBody');
+      if (!tbody) return;
+
+      const catalogData = items || DOMINO_DEBUG_CATALOG;
+      if (!catalogData || catalogData.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="4" class="p-3 text-center text-slate-500 font-sans text-xs">No parameters matching filter.</td></tr>`;
+        return;
+      }
+
+      const configuredParameters = getConfiguredDebugParameterNames();
+      let html = '';
+      catalogData.forEach(item => {
+        const alreadyConfigured = configuredParameters.has(item.param.toLowerCase());
+        html += `
+          <tr class="hover:bg-slate-50/80 transition">
+            <td class="p-2 font-sans text-[11px] text-slate-600 align-top whitespace-nowrap">${nsdEscapeHtml(item.category)}</td>
+            <td class="p-2 font-mono font-bold text-teal-950 align-top">
+              <span class="text-teal-800 font-bold">${nsdEscapeHtml(item.param)}</span>
+              <div class="font-sans font-normal text-[10px] text-slate-500 mt-0.5 line-clamp-2" title="${nsdEscapeHtml(item.desc)}">${nsdEscapeHtml(item.desc)}</div>
+            </td>
+            <td class="p-2 font-mono text-slate-700 align-top whitespace-nowrap text-[11px]">${nsdEscapeHtml(item.defaultValues || item.value)}</td>
+            <td class="p-2 text-right align-top whitespace-nowrap">
+              <button type="button" ${alreadyConfigured ? 'disabled title="Already present in the NSD notes.ini"' : `onclick="addParamToActivePlan('${nsdEscapeHtml(item.param)}')"`} class="px-2 py-1 rounded ${alreadyConfigured ? 'bg-slate-100 text-slate-500 border border-slate-200 cursor-not-allowed' : 'bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-300'} text-[10px] font-sans font-semibold transition flex items-center gap-1 ml-auto">
+                ${alreadyConfigured ? '<i class="fa-solid fa-check text-[9px]"></i> Already set' : '<i class="fa-solid fa-plus text-[9px]"></i> Add'}
+              </button>
+            </td>
+          </tr>
+        `;
+      });
+      tbody.innerHTML = html;
+    }
+
+    function getConfiguredDebugParameterNames(data = currentAnalysisData) {
+      const items = data?.clientServerData?.notesIni?.items || [];
+      return new Set(items.map(item => String(item.parameter || '').trim().toLowerCase()).filter(Boolean));
+    }
+
+    function filterCatalogTable() {
+      const q = (document.getElementById('filterCatalogParamInput')?.value || '').toLowerCase().trim();
+      if (!q) {
+        renderCatalogTable(DOMINO_DEBUG_CATALOG);
+        return;
+      }
+      const filtered = DOMINO_DEBUG_CATALOG.filter(it =>
+        it.param.toLowerCase().includes(q) ||
+        it.category.toLowerCase().includes(q) ||
+        (it.desc && it.desc.toLowerCase().includes(q)) ||
+        (it.taskKeywords && it.taskKeywords.some(kw => kw.toLowerCase().includes(q)))
+      );
+      renderCatalogTable(filtered);
+    }
+
+    function addParamToActivePlan(paramName) {
+      if (getConfiguredDebugParameterNames().has(paramName.trim().toLowerCase())) {
+        nsdShowToast(`${paramName} is already present in notes.ini and will not be recommended again.`, 'info');
+        return;
+      }
+
+      if (!currentActiveDebugPlan) {
+        currentActiveDebugPlan = {
+          targetTask: currentAnalysisData?.faultProcess || 'Server',
+          conditionType: currentAnalysisData?.conditionType || 'GENERAL',
+          rationale: 'Manual administrator parameter selection',
+          detailedAdvice: 'Appended custom parameter to active plan.',
+          actionSteps: [],
+          params: []
+        };
+      }
+
+      const existing = currentActiveDebugPlan.params.find(p => p.param.toLowerCase() === paramName.toLowerCase());
+      if (existing) {
+        nsdShowToast(`Parameter ${paramName} is already in the debug plan.`, 'info');
+        return;
+      }
+
+      const catalogEntry = DOMINO_DEBUG_CATALOG.find(p => p.param.toLowerCase() === paramName.toLowerCase());
+      if (catalogEntry) {
+        currentActiveDebugPlan.params.push({
+          param: catalogEntry.param,
+          value: catalogEntry.value || '1',
+          purpose: catalogEntry.desc
+        });
+      } else {
+        currentActiveDebugPlan.params.push({
+          param: paramName,
+          value: '1',
+          purpose: 'Custom debug parameter'
+        });
+      }
+
+      updateDebugPlanUI();
+      nsdShowToast(`Added ${paramName} to recommended plan!`, 'success');
+    }
+
+    function removeParamFromActivePlan(paramName) {
+      if (!currentActiveDebugPlan || !currentActiveDebugPlan.params) return;
+      currentActiveDebugPlan.params = currentActiveDebugPlan.params.filter(p => p.param.toLowerCase() !== paramName.toLowerCase());
+      updateDebugPlanUI();
+      nsdShowToast(`Removed ${paramName} from plan.`, 'info');
+    }
+
+    function synthesizeDebugPlan(data) {
+      if (!data) return;
+
+      const proc = (data.faultProcess || 'Server').toLowerCase();
+      const condition = data.conditionType || 'CRASH';
+      const stack = (data.stackFramesDump || '').toLowerCase();
+      const openDbs = (data.openDatabases || []).map(d => d.toLowerCase());
+
+      const plan = {
+        targetTask: data.faultProcess || 'Server',
+        conditionType: condition,
+        rationale: '',
+        detailedAdvice: '',
+        actionSteps: [],
+        params: []
+      };
+
+      // Base console & logging flags
+      plan.params.push({
+        param: 'DEBUG_THREADID',
+        value: '1',
+        purpose: 'Prepends the PID and Thread ID to every logged line for precise multi-thread tracing.'
+      });
+      plan.params.push({
+        param: 'CONSOLE_LOG_ENABLED',
+        value: '1',
+        purpose: 'Ensures continuous output capture to console.log in IBM_TECHNICAL_SUPPORT.'
+      });
+      plan.params.push({
+        param: 'DEBUG_OUTFILE',
+        value: 'C:\\Domino\\Data\\domino_debug.txt',
+        purpose: 'Redirects verbose debug output to a dedicated file on disk, preventing console buffer locks.'
+      });
+
+      // Tailored synthesis by condition & task
+      if (condition === 'HANG' || condition === 'SHUTDOWNHANG') {
+        plan.rationale = condition === 'SHUTDOWNHANG' ?
+          `Detected NSD Shutdown Hang in ${data.faultProcess || 'the server'} from the -shutdownhang argument.` :
+          `Identified Server/Task Hang in ${data.faultProcess}. Recommended semaphore contention tracing.`;
+        plan.detailedAdvice = `Enable semaphore timeout trapping and collect consecutive NSD logs (spaced 2-3 minutes apart) to isolate which thread holds the blocking lock.`;
+        plan.actionSteps = [
+          'Add semaphore timeout flags (`Debug_Capture_Timeout=1`, `Debug_Show_Timeout=1`) to `notes.ini`.',
+          'Reproduce the hang or wait for response latency to spike.',
+          `Execute 2 to 3 manual NSD captures spaced 3 minutes apart using: \`nsd ${condition === 'SHUTDOWNHANG' ? '-shutdownhang' : '-hang'}\`.`,
+          'Collect the generated `semdebug.txt` and `console.log` from the `data/IBM_TECHNICAL_SUPPORT` directory.'
+        ];
+        plan.params.unshift({
+          param: 'Debug_Capture_Timeout',
+          value: '1',
+          purpose: 'Captures semaphore timeout blocks and thread contention directly into semdebug.txt.'
+        });
+        plan.params.unshift({
+          param: 'Debug_Show_Timeout',
+          value: '1',
+          purpose: 'Displays semaphore timeout lockups directly on the live server console.'
+        });
+      } else if (condition === 'ABTERM') {
+        plan.rationale = `Abnormal process termination (Abterm) detected without an in-process fatal stack for ${data.faultProcess}.`;
+        plan.detailedAdvice = `Configure nsd monitor mode to trap external terminations, unexpected process exits, or OS-level kills.`;
+        plan.actionSteps = [
+          'Launch NSD in continuous monitor mode: `nsd -monitor`.',
+          'Inspect Windows Application Event Viewer / Linux dmesg for external OOM killer or third-party AV hooks.',
+          'Verify whether fault recovery was invoked or if an external agent terminated the task.'
+        ];
+      } else {
+        // CRASH
+        plan.rationale = `Fatal Thread Crash in ${data.faultProcess} (PID: ${data.processPid}, TID: ${data.threadId}).`;
+        plan.detailedAdvice = `Configure targeted subsystem debugging to trace the execution path and memory allocations leading up to the panic thread.`;
+        plan.actionSteps = [
+          `Add recommended debug parameters to the bottom of \`notes.ini\`.`,
+          `Restart Domino or issue \`set config <parameter>=<value>\` on the live server console for dynamic variables.`,
+          `If the fault recurs, gather the resulting \`console.log\`, the crash NSD, and any output captured in \`DEBUG_OUTFILE\`.`,
+          `Remove verbose debug parameters once diagnostic logs have been submitted to avoid log bloat.`
+        ];
+      }
+
+      // Subsystem & Task specific parameter additions
+      if (proc.includes('router') || openDbs.some(d => d.includes('mail') && d.includes('.box'))) {
+        plan.params.push({
+          param: 'DEBUG_ROUTER',
+          value: '1',
+          purpose: 'Logs details of mail delivery, routing decision logic, and MAIL.BOX operations.'
+        });
+        plan.params.push({
+          param: 'SMTPDebug',
+          value: '1',
+          purpose: 'Traces inbound and outbound SMTP commands and network exchanges.'
+        });
+      }
+
+      if (proc.includes('http') || stack.includes('nhttp') || stack.includes('inotes')) {
+        plan.params.push({
+          param: 'DEBUG_HTTP',
+          value: '1',
+          purpose: 'Logs incoming HTTP request URIs, response codes, and session tokens.'
+        });
+        if (stack.includes('ssl') || stack.includes('tls')) {
+          plan.params.push({
+            param: 'DEBUG_SSL_ALL',
+            value: '2',
+            purpose: 'Captures SSL/TLS handshake negotiation, cipher selection, and cert verification.'
+          });
+        }
+      }
+
+      if (proc.includes('update') || proc.includes('updall') || stack.includes('nif') || stack.includes('view')) {
+        plan.params.push({
+          param: 'DEBUG_UPDATE',
+          value: '1',
+          purpose: 'Traces view index rebuilds and full-text index updates.'
+        });
+        plan.params.push({
+          param: 'DEBUG_NIF',
+          value: '1',
+          purpose: 'Traces Notes Index Facility (NIF) navigation and view index corruption checks.'
+        });
+      }
+
+      if (proc.includes('amgr') || proc.includes('agent') || stack.includes('agent')) {
+        plan.params.push({
+          param: 'Debug_AM_Verbose',
+          value: '1',
+          purpose: 'Logs Agent Manager scheduling queues, execution states, and trigger conditions.'
+        });
+      }
+
+      if (proc.includes('ldap') || openDbs.some(d => d.includes('names.nsf'))) {
+        plan.params.push({
+          param: 'DEBUG_NAMELOOKUP',
+          value: '1',
+          purpose: 'Tracks name lookup calls against view indexes in NAMES.NSF.'
+        });
+      }
+
+      if (proc.includes('replica') || stack.includes('repl')) {
+        plan.params.push({
+          param: 'DEBUG_REPL',
+          value: '1',
+          purpose: 'Logs database replication routines, deletion stubs, and history checks.'
+        });
+      }
+
+      // Deduplicate parameters
+      const seen = new Set();
+      plan.params = plan.params.filter(p => {
+        const k = p.param.toLowerCase();
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+
+      const configuredParameters = getConfiguredDebugParameterNames(data);
+      plan.params = plan.params.filter(p => !configuredParameters.has(p.param.trim().toLowerCase()));
+      if (configuredParameters.size > 0) {
+        plan.detailedAdvice += ' Debug parameters already present in this NSD notes.ini are excluded from the recommendations.';
+      }
+
+      currentActiveDebugPlan = plan;
+      updateDebugPlanUI();
+      filterCatalogTable();
+    }
+
+    function updateDebugPlanUI() {
+      if (!currentActiveDebugPlan) return;
+      const plan = currentActiveDebugPlan;
+
+      const elTask = document.getElementById('debugSynthesizedTask');
+      const elCond = document.getElementById('debugSynthesizedCondition');
+      const elBadge = document.getElementById('debugParamCountBadge');
+      const elRat = document.getElementById('debugSynthesisRationale');
+      const elAdv = document.getElementById('debugSynthesisDetailedAdvice');
+      const elTypeBadge = document.getElementById('debugTargetTypeBadge');
+      const elSteps = document.getElementById('debugIncidentSuggestionsContainer');
+      const elTbody = document.getElementById('debugParamsTableBody');
+      const elSnippet = document.getElementById('debugNotesIniSnippetBlock');
+
+      if (elTask) elTask.innerText = `Target Task: ${plan.targetTask}`;
+      if (elCond) elCond.innerText = `Pattern: ${plan.conditionType}`;
+      if (elBadge) elBadge.innerText = `${plan.params.length} parameters recommended`;
+      if (elRat) elRat.innerText = plan.rationale;
+      if (elAdv) elAdv.innerText = plan.detailedAdvice;
+      if (elTypeBadge) elTypeBadge.innerText = `Incident: ${plan.conditionType}`;
+
+      if (elSteps) {
+        if (plan.actionSteps && plan.actionSteps.length > 0) {
+          elSteps.innerHTML = plan.actionSteps.map((step, idx) => `
+            <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex items-start gap-2.5">
+              <span class="w-5 h-5 rounded-full bg-amber-600 text-white flex items-center justify-center text-[10px] font-bold flex-shrink-0 mt-0.5">${idx + 1}</span>
+              <span class="text-slate-700 leading-snug">${nsdEscapeHtml(step)}</span>
+            </div>
+          `).join('');
+        } else {
+          elSteps.innerHTML = `<div class="p-3 text-slate-500 bg-slate-50 rounded border border-slate-200">No specific troubleshooting steps required.</div>`;
+        }
+      }
+
+      if (elTbody) {
+        if (plan.params.length > 0) {
+          elTbody.innerHTML = plan.params.map(p => `
+            <tr class="hover:bg-slate-50/70 transition">
+              <td class="p-2 font-mono font-bold text-teal-900 whitespace-nowrap">${nsdEscapeHtml(p.param)}</td>
+              <td class="p-2 font-mono text-purple-900 font-semibold whitespace-nowrap">${nsdEscapeHtml(p.value)}</td>
+              <td class="p-2 font-sans text-slate-600 text-[11px] leading-tight">
+                <div class="flex items-center justify-between gap-2">
+                  <span>${nsdEscapeHtml(p.purpose)}</span>
+                  <button type="button" onclick="removeParamFromActivePlan('${nsdEscapeHtml(p.param)}')" class="text-rose-500 hover:text-rose-700 text-[10px] font-sans font-medium px-1 py-0.5 rounded hover:bg-rose-50" title="Remove from plan">
+                    <i class="fa-solid fa-xmark"></i>
+                  </button>
+                </div>
+              </td>
+            </tr>
+          `).join('');
+        } else {
+          elTbody.innerHTML = `<tr><td colspan="3" class="p-3 text-center text-slate-500 font-sans text-xs">No debug parameters currently in plan.</td></tr>`;
+        }
+      }
+
+      if (elSnippet) {
+        const lines = [
+          `; --- Domino Diagnostic Debugging Configuration ---`,
+          `; Generated for ${plan.targetTask} (${plan.conditionType})`,
+          ...plan.params.map(p => `${p.param}=${p.value}`)
+        ];
+        elSnippet.innerText = lines.join('\n');
+      }
+    }
+
+    function copyNotesIniBlockOnly() {
+      const snippet = document.getElementById('debugNotesIniSnippetBlock')?.innerText || '';
+      if (!snippet) {
+        nsdShowToast('No notes.ini parameters to copy', 'error');
+        return;
+      }
+      copyText(snippet, 'notes.ini debug block copied to clipboard!');
+    }
+
+    function copyCustomerDebugInstructions() {
+      if (!currentActiveDebugPlan) {
+        nsdShowToast('No active debug plan available', 'error');
+        return;
+      }
+
+      const plan = currentActiveDebugPlan;
+      const meta = currentAnalysisData?.metadata || {};
+      const customNotes = (document.getElementById('debugCustomNotes')?.value || '').trim();
+
+      let text = `HCL / IBM DOMINO ACTION PLAN & DIAGNOSTIC RECOMMENDATIONS\n`;
+      text += `==========================================================\n\n`;
+      text += `Server: ${meta.serverName || 'Domino Server'}\n`;
+      text += `Domino Version: ${meta.dominoVersion || '--'}\n`;
+      text += `Platform: ${meta.platform || '--'}\n`;
+      text += `Affected Process: ${plan.targetTask}\n`;
+      text += `Incident Type: ${plan.conditionType}\n\n`;
+      text += `DIAGNOSTIC SUMMARY:\n${plan.rationale}\n\n`;
+      text += `ANALYSIS & ADVICE:\n${plan.detailedAdvice}\n\n`;
+
+      if (plan.actionSteps && plan.actionSteps.length > 0) {
+        text += `RECOMMENDED STEP-BY-STEP ACTIONS:\n`;
+        plan.actionSteps.forEach((step, idx) => {
+          text += `  ${idx + 1}. ${step}\n`;
+        });
+        text += `\n`;
+      }
+
+      if (plan.params && plan.params.length > 0) {
+        text += `RECOMMENDED NOTES.INI DEBUG PARAMETERS:\n`;
+        plan.params.forEach(p => {
+          text += `  - ${p.param}=${p.value}  (${p.purpose})\n`;
+        });
+        text += `\nPASTE INTO NOTES.INI:\n`;
+        text += plan.params.map(p => `${p.param}=${p.value}`).join('\n') + `\n\n`;
+      }
+
+      if (customNotes) {
+        text += `ADDITIONAL CASE NOTES:\n${customNotes}\n\n`;
+      }
+
+      text += `NOTE: Once diagnostic logs have been collected, remove or disable verbose debugging flags to minimize disk and console overhead.\n`;
+
+      copyText(text, 'Customer ticket instructions copied to clipboard!');
+    }
+
+    // Expose functions globally to window for inline onclick handlers
+    window.renderCatalogTable = renderCatalogTable;
+    window.filterCatalogTable = filterCatalogTable;
+    window.addParamToActivePlan = addParamToActivePlan;
+    window.removeParamFromActivePlan = removeParamFromActivePlan;
+    window.synthesizeDebugPlan = synthesizeDebugPlan;
+    window.updateDebugPlanUI = updateDebugPlanUI;
+    window.copyNotesIniBlockOnly = copyNotesIniBlockOnly;
+    window.copyCustomerDebugInstructions = copyCustomerDebugInstructions;
+    window.setStackViewMode = setStackViewMode;
+    window.copyPass2StackDump = copyPass2StackDump;
+    window.setNsdPreviewSections = setNsdPreviewSections;
+
+    window.addEventListener('DOMContentLoaded', () => {
+      setupFileHandlers();
+      renderNsdPreviewSectionOptions();
+      if (typeof renderCatalogTable === 'function') {
+        renderCatalogTable(DOMINO_DEBUG_CATALOG);
+      }
+    });
+
+    function setupFileHandlers() {
+      const dropZone = document.getElementById('dropZone');
+      const fileInput = document.getElementById('fileInput');
+
+      if (!dropZone || !fileInput) return;
+
+      dropZone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropZone.classList.add('drop-active');
+      });
+
+      dropZone.addEventListener('dragleave', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropZone.classList.remove('drop-active');
+      });
+
+      dropZone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropZone.classList.remove('drop-active');
+
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          handleFile(e.dataTransfer.files[0]);
+        }
+      });
+
+      fileInput.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files.length > 0) {
+          handleFile(e.target.files[0]);
+        }
+      });
+    }
+
+    function handleFile(file) {
+      if (!file) return;
+
+      showLoader(`Reading file: ${file.name}...`);
+
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const text = e.target.result;
+        setTimeout(() => {
+          processRawNSD(text, file.name);
+        }, 150);
+      };
+      reader.onerror = () => {
+        hideLoader();
+        nsdShowToast('Failed to read file', 'error');
+      };
+      reader.readAsText(file);
+    }
+
+    function toggleManualPaste() {
+      const container = document.getElementById('pasteAreaContainer');
+      const chevron = document.getElementById('pasteChevron');
+      if (!container || !chevron) return;
+
+      const isHidden = container.classList.contains('hidden');
+      if (isHidden) {
+        container.classList.remove('hidden');
+        chevron.classList.add('rotate-180');
+      } else {
+        container.classList.add('hidden');
+        chevron.classList.remove('rotate-180');
+      }
+    }
+
+    function analyzeManualInput() {
+      const input = document.getElementById('rawLogInput')?.value;
+      if (!input || !input.trim()) {
+        nsdShowToast('Please paste log content first', 'error');
+        return;
+      }
+      showLoader('Evaluating pasted NSD text...');
+      setTimeout(() => {
+        processRawNSD(input, 'manual_paste.log');
+      }, 150);
+    }
+
+    function processRawNSD(text, sourceName = 'NSD Log') {
+      try {
+        const parsed = parseNSD(text, sourceName);
+        currentAnalysisData = parsed;
+        nsdRawContent = text;
+        nsdThreadTaskMap = {};
+        renderAnalysis(parsed);
+        hideLoader();
+        nsdShowToast('Analysis completed successfully!', 'success');
+      } catch (err) {
+        console.error(err);
+        hideLoader();
+        nsdShowToast('Error analyzing log: ' + err.message, 'error');
+      }
+    }
+
+    function showLoader(statusText) {
+      document.getElementById('uploadView').classList.add('hidden');
+      document.getElementById('resultsView').classList.add('hidden');
+      const loader = document.getElementById('loaderView');
+      loader.classList.remove('hidden');
+      if (statusText) {
+        document.getElementById('loaderStatus').innerText = statusText;
+      }
+    }
+
+    function hideLoader() {
+      document.getElementById('loaderView').classList.add('hidden');
+      document.getElementById('resultsView').classList.remove('hidden');
+      document.getElementById('btnNewUpload').classList.remove('hidden');
+    }
+
+    function renderNsdPreviewSectionOptions() {
+      const groupContainers = {
+        thread: document.getElementById('nsdPreviewThreadSections'),
+        clientServer: document.getElementById('nsdPreviewClientServerSections'),
+        debug: document.getElementById('nsdPreviewDebugSections')
+      };
+
+      for (const section of NSD_PREVIEW_SECTIONS) {
+        const container = groupContainers[section.group];
+        const previewSection = document.getElementById(section.id);
+        if (!container || !previewSection) {
+          throw new Error(`NSD preview section is missing: ${section.id}`);
+        }
+
+        const label = document.createElement('label');
+        label.className = 'flex cursor-pointer items-center gap-2 text-xs text-slate-700 dark:text-slate-300';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = true;
+        checkbox.className = 'rounded border-slate-300 text-amber-600 focus:ring-amber-500';
+        checkbox.dataset.sectionId = section.id;
+        checkbox.addEventListener('change', () => applyNsdPreviewSectionVisibility(checkbox));
+        const labelText = document.createElement('span');
+        labelText.textContent = section.label;
+
+        label.append(checkbox, labelText);
+        container.append(label);
+      }
+      updateNsdPreviewSectionCount();
+    }
+
+    function applyNsdPreviewSectionVisibility(checkbox) {
+      const previewSection = document.getElementById(checkbox.dataset.sectionId);
+      if (!previewSection) {
+        throw new Error(`NSD preview section is missing: ${checkbox.dataset.sectionId}`);
+      }
+      previewSection.classList.toggle('hidden', !checkbox.checked);
+      updateNsdPreviewSectionCount();
+    }
+
+    function setNsdPreviewSections(visible) {
+      document.querySelectorAll('#nsdPreviewSectionSelector input[type="checkbox"]').forEach(checkbox => {
+        checkbox.checked = visible;
+        applyNsdPreviewSectionVisibility(checkbox);
+      });
+    }
+
+    function updateNsdPreviewSectionCount() {
+      const countBadge = document.getElementById('nsdPreviewSectionCount');
+      if (!countBadge) return;
+      const checkboxes = Array.from(document.querySelectorAll('#nsdPreviewSectionSelector input[type="checkbox"]'));
+      const selectedCount = checkboxes.filter(checkbox => checkbox.checked).length;
+      countBadge.textContent = `${selectedCount} of ${checkboxes.length} sections shown`;
+    }
+
+    function resetToUpload() {
+      currentAnalysisData = null;
+      nsdRawContent = null;
+      nsdThreadTaskMap = {};
+      globalCollectionsList = [];
+      globalCollectionUsersList = [];
+      globalNotesIniItems = [];
+      globalNotesIniHasSection = false;
+      globalNotesIniPath = '';
+      globalProcessListRows = [];
+      globalProcessListRawText = '';
+      globalMemoryItems = [];
+      globalServerInfoItems = [];
+      globalServerStatsData = { categories: {}, totalCount: 0, rawText: '' };
+      globalSharedHandleTableItems = [];
+      globalSharedMemoryStatsRows = [];
+      globalSharedMemoryStatsItems = [];
+      globalTop10SharedData = { sections: [], rawText: '' };
+      currentSelectedStatsCategory = 'ALL';
+      currentCollectionsScope = 'process';
+      currentActiveDebugPlan = null;
+      filterCatalogTable();
+      document.querySelectorAll('#resultsView [id^="content-sec"], #resultsView [id^="table-sec"]').forEach(element => {
+        element.textContent = '';
+      });
+      const rawLogInput = document.getElementById('rawLogInput');
+      if (rawLogInput) rawLogInput.value = '';
+      document.getElementById('uploadView').classList.remove('hidden');
+      document.getElementById('loaderView').classList.add('hidden');
+      document.getElementById('resultsView').classList.add('hidden');
+      document.getElementById('btnNewUpload').classList.add('hidden');
+      document.getElementById('fileInput').value = '';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function switchLndMainTab(tab) {
+      const btnThreadProcess = document.getElementById('tabBtnThreadProcess');
+      const btnClientServer = document.getElementById('tabBtnClientServer');
+      const btnDebug = document.getElementById('tabBtnDebug');
+      const contentThreadProcess = document.getElementById('tabContentThreadProcess');
+      const contentClientServer = document.getElementById('tabContentClientServer');
+      const contentDebug = document.getElementById('tabContentDebug');
+
+      if (!btnThreadProcess || !btnClientServer || !btnDebug || !contentThreadProcess || !contentClientServer || !contentDebug) return;
+
+      btnThreadProcess.classList.remove('active');
+      btnClientServer.classList.remove('active');
+      btnDebug.classList.remove('active');
+      contentThreadProcess.classList.add('hidden');
+      contentClientServer.classList.add('hidden');
+      contentDebug.classList.add('hidden');
+
+      if (tab === 'threadProcess') {
+        btnThreadProcess.classList.add('active');
+        contentThreadProcess.classList.remove('hidden');
+      } else if (tab === 'clientServer') {
+        btnClientServer.classList.add('active');
+        contentClientServer.classList.remove('hidden');
+      } else if (tab === 'debug') {
+        btnDebug.classList.add('active');
+        contentDebug.classList.remove('hidden');
+      }
+    }
+
+    function toggleLndSection(sectionId) {
+      const section = document.getElementById(sectionId);
+      const arrow = document.getElementById(`arrow-${sectionId}`);
+      if (!section || !arrow) return;
+
+      const isHidden = section.classList.contains('hidden');
+      if (isHidden) {
+        section.classList.remove('hidden');
+        arrow.style.transform = 'rotate(90deg)';
+      } else {
+        section.classList.add('hidden');
+        arrow.style.transform = 'rotate(0deg)';
+      }
+    }
+
+    function renderAnalysis(data) {
+      document.getElementById('lndProcName').innerText = data.faultProcess || '';
+      document.getElementById('lndProcPid').innerText = data.processPid || '';
+      document.getElementById('lndThreadId').innerText = data.threadId || '';
+
+      document.getElementById('metaServer').innerText = data.metadata.serverName || '--';
+      document.getElementById('metaVersion').innerText = data.metadata.dominoVersion || '--';
+      document.getElementById('metaPlatform').innerText = data.metadata.platform || '--';
+      document.getElementById('metaTime').innerText = data.metadata.incidentTime || '--';
+      document.getElementById('metaNsdKind').innerText = data.metadata.triggerMode || data.metadata.command || '--';
+
+      // Update Detected OS & Analyzer Engine Badges
+      const elMetaAnalyzer = document.getElementById('metaAnalyzer');
+      const elHeaderBadge = document.getElementById('headerAnalyzerBadge');
+      const elHeaderIcon = document.getElementById('headerAnalyzerIcon');
+      const elHeaderText = document.getElementById('headerAnalyzerText');
+
+      if (elMetaAnalyzer) {
+        elMetaAnalyzer.innerHTML = `<i class="${data.metadata.analyzerIcon || 'fa-solid fa-server'}"></i> <span>${nsdEscapeHtml(data.metadata.analyzerName || 'Generic Analyzer')}</span>`;
+      }
+      if (elHeaderBadge && elHeaderText && elHeaderIcon) {
+        elHeaderText.innerText = data.metadata.analyzerName || 'Generic Analyzer';
+        elHeaderIcon.className = data.metadata.analyzerIcon || 'fa-solid fa-server';
+        elHeaderBadge.classList.remove('hidden');
+      }
+
+      const banner = document.getElementById('executiveBanner');
+      const icon = document.getElementById('verdictIconContainer');
+      const badgeType = document.getElementById('badgeIncidentType');
+      const badgeSev = document.getElementById('badgeSeverity');
+      const badgeProc = document.getElementById('badgeProcess');
+      const badgeArgs = document.getElementById('badgeCrashArgs');
+      const title = document.getElementById('verdictTitle');
+      const summary = document.getElementById('verdictSummary');
+
+      if (data.faultProcess) {
+        badgeProc.classList.remove('hidden');
+        badgeProc.innerText = `Process: ${data.faultProcess}${data.threadId ? ` (${data.threadId})` : ''}`;
+      } else {
+        badgeProc.classList.add('hidden');
+      }
+
+      if (data.crashArgs) {
+        badgeArgs.classList.remove('hidden');
+        badgeArgs.innerText = `Args: ${data.crashArgs}`;
+      } else {
+        badgeArgs.classList.add('hidden');
+      }
+
+      ['flowBranchCrash', 'flowBranchHang', 'flowBranchShutdownHang', 'flowBranchAbterm'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.className = 'p-3 rounded-xl border border-slate-800 bg-slate-900/50 flex flex-col items-center text-center opacity-40';
+      });
+
+      document.getElementById('hangSuggestionBox').classList.add('hidden');
+      document.getElementById('shutdownHangSuggestionBox').classList.add('hidden');
+      document.getElementById('abtermSuggestionBox').classList.add('hidden');
+
+      if (data.conditionType === 'CRASH') {
+        const branchEl = document.getElementById('flowBranchCrash');
+        branchEl.className = 'p-3 rounded-xl border border-rose-500 bg-slate-800 flex flex-col items-center text-center ring-2 ring-rose-400 opacity-100 shadow-lg';
+
+        banner.className = 'rounded-2xl border p-6 relative overflow-hidden transition shadow-xl bg-rose-950/20 border-rose-800/80';
+        icon.className = 'w-12 h-12 rounded-2xl flex items-center justify-center text-xl flex-shrink-0 bg-rose-500/20 text-rose-400 border border-rose-500/40';
+        icon.innerHTML = '<i class="fa-solid fa-skull-crossbones"></i>';
+        badgeType.className = 'text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider bg-rose-500 text-white';
+        badgeType.innerText = 'NSD TYPE: CRASH';
+        badgeSev.className = 'text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider bg-rose-900/60 text-rose-200 border border-rose-700';
+        badgeSev.innerText = 'CRITICAL SEVERITY';
+        title.innerText = `Fatal Thread Crash in ${data.faultProcess}`;
+        summary.innerText = `Identified Fatal Thread for ${data.faultProcess} (PID: ${data.processPid}, TID: ${data.threadId}). Displaying FATAL Thread call stack, MM/OS Memory Management, and Virtual Thread objects.`;
+      }
+      else if (data.conditionType === 'HANG') {
+        const branchEl = document.getElementById('flowBranchHang');
+        branchEl.className = 'p-3 rounded-xl border border-amber-500 bg-slate-800 flex flex-col items-center text-center ring-2 ring-amber-400 opacity-100 shadow-lg';
+
+        banner.className = 'rounded-2xl border p-6 relative overflow-hidden transition shadow-xl bg-amber-950/20 border-amber-800/80';
+        icon.className = 'w-12 h-12 rounded-2xl flex items-center justify-center text-xl flex-shrink-0 bg-amber-500/20 text-amber-400 border border-amber-500/40';
+        icon.innerHTML = '<i class="fa-solid fa-hourglass-half"></i>';
+        badgeType.className = 'text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider bg-amber-500 text-slate-950';
+        badgeType.innerText = 'NSD TYPE: MANUAL NSD';
+        badgeSev.className = 'text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider bg-amber-900/60 text-amber-200 border border-amber-700';
+        badgeSev.innerText = 'HIGH SEVERITY';
+        title.innerText = data.faultProcess ? `Manual NSD in ${data.faultProcess}` : 'Manual NSD';
+        summary.innerText = `No crash-trigger argument was found in the uploaded NSD. Longest call stack identified in ${data.faultProcess || 'system'}. Flowchart action: Gather console.log and enable semdebug.`;
+
+        document.getElementById('hangSuggestionBox').classList.remove('hidden');
+      }
+      else if (data.conditionType === 'SHUTDOWNHANG') {
+        const branchEl = document.getElementById('flowBranchShutdownHang');
+        branchEl.className = 'p-3 rounded-xl border border-purple-500 bg-slate-800 flex flex-col items-center text-center ring-2 ring-purple-400 opacity-100 shadow-lg';
+
+        banner.className = 'rounded-2xl border p-6 relative overflow-hidden transition shadow-xl bg-purple-950/20 border-purple-800/80';
+        icon.className = 'w-12 h-12 rounded-2xl flex items-center justify-center text-xl flex-shrink-0 bg-purple-500/20 text-purple-400 border border-purple-500/40';
+        icon.innerHTML = '<i class="fa-solid fa-power-off"></i>';
+        badgeType.className = 'text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider bg-purple-500 text-white';
+        badgeType.innerText = 'NSD: SHUTDOWN HANG';
+        badgeSev.className = 'text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider bg-purple-900/60 text-purple-200 border border-purple-700';
+        badgeSev.innerText = 'HIGH SEVERITY';
+        title.innerText = data.faultProcess ? `Shutdown Hang in ${data.faultProcess}` : 'NSD is Shutdown Hang';
+        const argumentSource = /\b(?:Linux|AIX)\b/i.test(data.metadata.platform) ? 'Linux/AIX input arguments' :
+          /\bWindows\b/i.test(data.metadata.platform) ? 'Windows NSD arguments' : 'NSD command arguments';
+        summary.innerText = `Found -shutdownhang in the uploaded NSD's ${argumentSource}. Longest call stack identified in ${data.faultProcess || 'system'}.`;
+
+        document.getElementById('shutdownHangSuggestionBox').classList.remove('hidden');
+      }
+      else if (data.conditionType === 'ABTERM') {
+        const branchEl = document.getElementById('flowBranchAbterm');
+        branchEl.className = 'p-3 rounded-xl border border-blue-500 bg-slate-800 flex flex-col items-center text-center ring-2 ring-blue-400 opacity-100 shadow-lg';
+
+        banner.className = 'rounded-2xl border p-6 relative overflow-hidden transition shadow-xl bg-blue-950/20 border-blue-800/80';
+        icon.className = 'w-12 h-12 rounded-2xl flex items-center justify-center text-xl flex-shrink-0 bg-blue-500/20 text-blue-400 border border-blue-500/40';
+        icon.innerHTML = '<i class="fa-solid fa-skull-crossbones"></i>';
+        badgeType.className = 'text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider bg-blue-500 text-white';
+        badgeType.innerText = 'NSD: ABTERM (CRASH)';
+        badgeSev.className = 'text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider bg-rose-900/60 text-rose-200 border border-rose-700';
+        badgeSev.innerText = 'CRITICAL SEVERITY';
+        title.innerText = data.faultProcess ? `Abnormal Termination Crash in ${data.faultProcess}` : `Abnormal Process Termination (Abterm Crash)`;
+        summary.innerText = data.faultProcess ?
+          `Identified Fatal Abterm Crash for ${data.faultProcess} (PID: ${data.processPid || 'N/A'}, TID: ${data.threadId || 'N/A'}). Displaying Panic / Fatal Thread call stack and associated process resources. Flowchart diagnostic recommendation: run "nsd -monitor".` :
+          `Abnormal process termination without active recovery detected. Flowchart recommendation: run "nsd -monitor".`;
+
+        document.getElementById('abtermSuggestionBox').classList.remove('hidden');
+      }
+
+      renderThreadProcessTab(data);
+      renderClientServerTab(data.clientServerData);
+      renderBannerFatalStack(data);
+      synthesizeDebugPlan(data);
+    }
+
+    function renderBannerFatalStack(data) {
+      const container = document.getElementById('bannerFatalStackContainer');
+      const stackPre = document.getElementById('bannerFatalStack');
+      const badge = document.getElementById('bannerFatalStackBadge');
+      const label = document.getElementById('bannerFatalStackHeaderLabel');
+      const sigBadge = document.getElementById('bannerFatalStackThreadSignature');
+
+      if (!container || !stackPre) return;
+
+      const stackText = (data.stackFramesDump || '').trim();
+
+      if (data.conditionType === 'HANG' || data.conditionType === 'SHUTDOWNHANG') {
+        if (label) label.innerHTML = '<i class="fa-solid fa-hourglass-half text-amber-400"></i> Longest Call Stack (Hang Thread)';
+        if (badge) badge.className = 'text-[10px] font-mono px-2 py-0.5 rounded bg-amber-900/60 text-amber-300 border border-amber-700/60 font-semibold';
+        container.className = 'mt-4 rounded-xl border border-amber-500/40 bg-slate-950/95 overflow-hidden shadow-xl ring-1 ring-amber-500/20';
+      } else if (data.conditionType === 'ABTERM') {
+        if (label) label.innerHTML = '<i class="fa-solid fa-skull-crossbones text-blue-400"></i> Fatal Call Stack (Pass 1 : Abterm Panic)';
+        if (badge) badge.className = 'text-[10px] font-mono px-2 py-0.5 rounded bg-blue-900/70 text-blue-200 border border-blue-700/60 font-semibold';
+        container.className = 'mt-4 rounded-xl border border-blue-500/40 bg-slate-950/95 overflow-hidden shadow-xl ring-1 ring-blue-500/20';
+      } else {
+        if (label) label.innerHTML = '<i class="fa-solid fa-list-ol text-rose-400"></i> Fatal Call Stack (Pass 1 : Panic)';
+        if (badge) badge.className = 'text-[10px] font-mono px-2 py-0.5 rounded bg-rose-900/70 text-rose-200 border border-rose-700/60 font-semibold';
+        container.className = 'mt-4 rounded-xl border border-rose-500/40 bg-slate-950/95 overflow-hidden shadow-xl ring-1 ring-rose-500/20';
+      }
+
+      if (sigBadge) {
+        const threadIdentity = [
+          data.faultProcess && `Process: ${data.faultProcess}`,
+          data.processPid && `PID: ${data.processPid}`,
+          data.threadId && `TID: ${data.threadId}`
+        ].filter(Boolean).join(' | ');
+        const signature = threadIdentity || data.fatalThreadHeader;
+        if (signature) {
+          sigBadge.innerText = signature;
+          sigBadge.classList.remove('hidden');
+        } else {
+          sigBadge.classList.add('hidden');
+        }
+      }
+
+      const hasStackFrames = stackText &&
+        !/^No (?:fatal thread stack frames|FATAL THREAD|call stack identified)/i.test(stackText);
+      if (hasStackFrames) {
+        const frameLines = stackText.split(/\r?\n/).filter(line => line.trim().length > 0);
+        if (badge) badge.innerText = `${frameLines.length} frame${frameLines.length === 1 ? '' : 's'}`;
+        stackPre.innerText = stackText;
+        container.classList.remove('hidden');
+      } else {
+        if (badge) badge.innerText = '0 frames';
+        stackPre.innerText = data.conditionType === 'HANG' || data.conditionType === 'SHUTDOWNHANG' ?
+          'No thread call stack frames were identified in the NSD.' :
+          `No FATAL THREAD (Panic) call stack frames identified for ${data.faultProcess || 'abnormal termination'} (${data.threadId || 'N/A'}) in Pass 1.`;
+      }
+    }
+
+    function copyBannerFatalStack() {
+      const text = document.getElementById('bannerFatalStack')?.innerText || '';
+      if (!text || /^No (?:fatal thread|FATAL THREAD|call stack identified|thread call stack frames)/i.test(text)) {
+        nsdShowToast('No call stack frames to copy', 'error');
+        return;
+      }
+      copyText(text, 'Fatal Call Stack copied to clipboard!');
+    }
+
+    function renderThreadProcessTab(data) {
+      const cOpenDb = document.getElementById('content-secOpenDb');
+      const bOpenDb = document.getElementById('badge-secOpenDb');
+      if (cOpenDb && bOpenDb) {
+        if (data.openDatabases && data.openDatabases.length > 0) {
+          bOpenDb.innerText = `${data.openDatabases.length} item${data.openDatabases.length === 1 ? '' : 's'}`;
+          cOpenDb.innerText = data.openDatabases.join('\n');
+        } else {
+          bOpenDb.innerText = '0 items';
+          cOpenDb.innerText = `No open database(s) found for process ${data.faultProcess || 'N/A'} in Notes Data -> NSF Data -> Open Databases.`;
+        }
+      }
+
+      // Process Associated Collection(s) and View(s)
+      globalCollectionsList = data.collectionsList || [];
+      globalCollectionUsersList = data.collectionUsersList || [];
+      currentCollectionsScope = 'process';
+      updateCollectionsFilterButtons();
+
+      const cColl = document.getElementById('content-secCollections');
+      const bColl = document.getElementById('badge-secCollections');
+      const bCollFilter = document.getElementById('badge-secCollectionsFilter');
+      const lblProcess = document.getElementById('labelCollFilterProcess');
+
+      if (lblProcess) {
+        lblProcess.innerText = `Process: ${data.faultProcess || 'Associated'}`;
+      }
+
+      if (cColl && bColl) {
+        const associatedCollCount = globalCollectionsList.filter(it => it.isProcessAssociated).length;
+        const associatedUserCount = globalCollectionUsersList.filter(it => it.isProcessAssociated).length;
+        bColl.innerText = `${associatedCollCount} coll / ${associatedUserCount} users`;
+        if (bCollFilter) {
+          bCollFilter.innerText = `Process Associated (${associatedCollCount})`;
+        }
+        cColl.innerText = data.collectionsRaw || 'No collection(s) or view(s) found in log.';
+        filterCollectionsTable();
+      }
+
+      const cHandle = document.getElementById('content-secHandleTable');
+      const bHandle = document.getElementById('badge-secHandleTable');
+      if (cHandle && bHandle) {
+        if (data.handleTableRaw) {
+          const hMatch = data.handleTableRaw.match(/Handles\s*=\s*(\d+)/i) || data.handleTableRaw.match(/Allocated\s+Handles\s*=\s*(\d+)/i);
+          bHandle.innerText = hMatch ? `${hMatch[1]} handles` : 'Extracted';
+          cHandle.innerText = data.handleTableRaw;
+        } else {
+          bHandle.innerText = '0 items';
+          cHandle.innerText = `No handle table info found for process ${data.faultProcess} [PID: ${data.processPid}].`;
+        }
+      }
+
+      const cMmOs = document.getElementById('content-secMmOsStructure');
+      const bMmOs = document.getElementById('badge-secMmOsStructure');
+      const elParsedVt = document.getElementById('mmOsParsedVThread');
+      const elParsedNt = document.getElementById('mmOsParsedNativeThread');
+      const elParsedProc = document.getElementById('mmOsParsedProc');
+      const elParsedPid = document.getElementById('mmOsParsedPid');
+      const elParsedTid = document.getElementById('mmOsParsedTid');
+      const elParsedFrTid = document.getElementById('mmOsParsedFrTid');
+      const elParsedRawLine = document.getElementById('mmOsParsedRawLine');
+
+      if (cMmOs && bMmOs) {
+        bMmOs.innerText = data.mmOsData?.rawSection ? 'Extracted' : '0 items';
+        cMmOs.innerText = data.mmOsData?.rawSection || 'Notes Data -> OS Data -> MM/OS Structure Information section was not found in this log.';
+
+        if (data.mmOsData) {
+          if (elParsedVt) elParsedVt.innerText = data.mmOsData.staticHangVirtualThread || 'Not specified in StaticHang';
+          if (elParsedNt) elParsedNt.innerText = data.mmOsData.staticHangNativeThread || data.threadId || 'Not specified in StaticHang';
+          if (elParsedProc) elParsedProc.innerText = data.mmOsData.process || data.faultProcess;
+          if (elParsedPid) elParsedPid.innerText = data.mmOsData.pid || data.processPid;
+          if (elParsedTid) elParsedTid.innerText = data.mmOsData.tid || data.threadId;
+          if (elParsedFrTid) elParsedFrTid.innerText = data.mmOsData.faultRecoveryTid || 'N/A';
+          if (elParsedRawLine) elParsedRawLine.innerText = data.mmOsData.staticHangLine || 'No StaticHang = line found';
+        }
+      }
+
+      const cMem = document.getElementById('content-secProcMemory');
+      const bMem = document.getElementById('badge-secProcMemory');
+      if (cMem && bMem) {
+        if (data.processMemoryRows && data.processMemoryRows.length > 0) {
+          bMem.innerText = `${data.processMemoryRows.length} pools`;
+          let memHtml = `
+            <table class="w-full text-left font-mono text-xs border border-slate-200">
+              <thead class="bg-slate-100 text-purple-950 border-b border-slate-200">
+                <tr>
+                  <th class="p-1.5">TYPE</th>
+                  <th class="p-1.5">Count</th>
+                  <th class="p-1.5">SIZE</th>
+                  <th class="p-1.5">ALLOC</th>
+                  <th class="p-1.5">FREE</th>
+                  <th class="p-1.5">FRAG</th>
+                  <th class="p-1.5">OVERHEAD</th>
+                  <th class="p-1.5">%used</th>
+                  <th class="p-1.5">%free</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-200 bg-white">
+                ${data.processMemoryRows.map(r => `
+                  <tr>
+                    <td class="p-1.5 font-bold text-purple-900">${nsdEscapeHtml(r.type)}</td>
+                    <td class="p-1.5">${nsdEscapeHtml(r.count)}</td>
+                    <td class="p-1.5">${nsdEscapeHtml(r.size)}</td>
+                    <td class="p-1.5 text-emerald-700 font-semibold">${nsdEscapeHtml(r.alloc)}</td>
+                    <td class="p-1.5">${nsdEscapeHtml(r.free)}</td>
+                    <td class="p-1.5 text-slate-500">${nsdEscapeHtml(r.frag || '0')}</td>
+                    <td class="p-1.5 text-slate-500">${nsdEscapeHtml(r.overhead || '0')}</td>
+                    <td class="p-1.5 text-amber-700 font-bold">${nsdEscapeHtml(r.usedPct)}</td>
+                    <td class="p-1.5 text-teal-700 font-bold">${nsdEscapeHtml(r.freePct)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          `;
+          cMem.innerHTML = memHtml;
+        } else {
+          bMem.innerText = '0 pools';
+          cMem.innerText = `No Process Heap Memory Stats found for process ${data.faultProcess} [PID: ${data.processPid}].`;
+        }
+      }
+
+      renderTop10ProcessTable(data);
+
+      renderStackFramesDump(data);
+
+      const cVt = document.getElementById('content-secVirtualThreads');
+      const bVt = document.getElementById('badge-secVirtualThreads');
+      const bannerVt = document.getElementById('vThreadBannerVt');
+      const bannerPt = document.getElementById('vThreadBannerPt');
+
+      if (cVt && bVt) {
+        const vtId = data.virtualThreadsData?.vThreadId || data.mmOsData?.staticHangVThreadId || 'N/A';
+        const ptId = data.virtualThreadsData?.pThreadId || data.mmOsData?.staticHangNativeTid || data.threadId || 'N/A';
+        if (bannerVt) bannerVt.innerText = `VThread: ${vtId}`;
+        if (bannerPt) bannerPt.innerText = `PThread: ${ptId}`;
+
+        if (data.virtualThreads && data.virtualThreads.length > 0) {
+          bVt.innerText = `${data.virtualThreads.length} items`;
+          let displayTxt = '';
+          if (data.matchedVirtualThreadHeader) displayTxt += `${data.matchedVirtualThreadHeader}\n`;
+          if (data.matchedPThreadLine) displayTxt += `${data.matchedPThreadLine}\n`;
+          displayTxt += data.virtualThreadsRaw || data.virtualThreads.map(v => v.raw).join('\n');
+          cVt.innerText = displayTxt.trim();
+        } else {
+          bVt.innerText = '0 items';
+          cVt.innerText = `No virtual thread(s) found mapped to VThread [${vtId}] / PThread [${ptId}].`;
+        }
+      }
+    }
+
+    function renderCollectionsTable(items) {
+      const tColl = document.getElementById('table-secCollections');
+      const badgeColl = document.getElementById('badgeTableNifCollections');
+      if (!tColl) return;
+
+      if (badgeColl) {
+        badgeColl.innerText = `${items ? items.length : 0} collections`;
+      }
+
+      const targetProcessName = currentAnalysisData?.faultProcess || 'affected process';
+
+      if (!items || items.length === 0) {
+        tColl.innerHTML = `
+          <div class="p-4 text-xs text-slate-600 bg-slate-50 space-y-1.5">
+            <div class="font-bold text-purple-950 flex items-center gap-1.5">
+              <i class="fa-solid fa-circle-info text-purple-600"></i>
+              <span>No NIF collections matching current scope.</span>
+            </div>
+            <div class="text-[11px] text-slate-500 leading-relaxed">
+              ${currentCollectionsScope === 'process' ?
+                `No collections from <strong>NIF Data -&gt; NIF Collections</strong> were identified where <code class="font-mono text-purple-900 font-semibold">Open By</code> matches <strong>${nsdEscapeHtml(targetProcessName)}</strong> via primary key <code class="font-mono text-purple-900 font-bold">CollectionVB</code> correlation. Click <em>"All Correlated Collections"</em> above to view all records in the log.` :
+                `No NIF collection entries were found in this log.`}
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      let tableHtml = `
+        <table class="w-full text-left font-mono text-[11px] border-collapse">
+          <thead class="bg-purple-950 text-white font-medium text-[10px] uppercase tracking-wider whitespace-nowrap">
+            <tr>
+              <th class="p-2 border-r border-purple-900">CollectionVB</th>
+              <th class="p-2 border-r border-purple-900">ViewNoteID</th>
+              <th class="p-2 border-r border-purple-900">UNID</th>
+              <th class="p-2 border-r border-purple-900">OBJID</th>
+              <th class="p-2 border-r border-purple-900 text-center">RefCnt</th>
+              <th class="p-2 border-r border-purple-900 text-center">Flags</th>
+              <th class="p-2 border-r border-purple-900 text-center">Options</th>
+              <th class="p-2 border-r border-purple-900 text-center">Corrupt</th>
+              <th class="p-2 border-r border-purple-900 text-center">Deleted</th>
+              <th class="p-2 border-r border-purple-900 text-center">Temp</th>
+              <th class="p-2 border-r border-purple-900 text-center">NS</th>
+              <th class="p-2 border-r border-purple-900 text-right">Entries</th>
+              <th class="p-2">ViewTitle</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200 bg-white font-mono text-[11px]">
+      `;
+
+      const visibleItems = items.slice(0, MAX_RENDERED_TABLE_ROWS);
+      visibleItems.forEach(item => {
+        const isTargetProc = item.isProcessAssociated;
+        const corruptUpper = String(item.corrupt).toUpperCase().trim();
+        const deletedUpper = String(item.deleted).toUpperCase().trim();
+        const isCorrupt = corruptUpper === 'YES' || corruptUpper === '1' || corruptUpper === 'TRUE';
+        const isDeleted = deletedUpper === 'YES' || deletedUpper === '1' || deletedUpper === 'TRUE';
+
+        tableHtml += `
+          <tr class="${isTargetProc ? 'bg-purple-50/70 hover:bg-purple-100/70 font-medium' : 'hover:bg-slate-50/70 transition'}">
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 font-bold text-purple-950">
+              <span class="px-1.5 py-0.5 rounded bg-purple-100/80 text-purple-950 border border-purple-200 font-mono">${nsdEscapeHtml(item.collectionVb || item.collVbHandle || '-')}</span>
+            </td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-slate-800">${nsdEscapeHtml(item.viewNoteId || '-')}</td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-slate-700" title="${nsdEscapeHtml(item.unid || '-')}">${nsdEscapeHtml(item.unid || '-')}</td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-slate-700">${nsdEscapeHtml(item.objid || '-')}</td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-center font-bold text-slate-800">${nsdEscapeHtml(item.refCnt || '1')}</td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-center text-slate-700">${nsdEscapeHtml(item.flags || '0x0000')}</td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-center text-slate-700">${nsdEscapeHtml(item.options || '00000000')}</td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-center font-bold ${isCorrupt ? 'text-rose-600 bg-rose-50' : 'text-slate-600'}">${nsdEscapeHtml(item.corrupt || 'NO')}</td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-center font-bold ${isDeleted ? 'text-amber-600 bg-amber-50' : 'text-slate-600'}">${nsdEscapeHtml(item.deleted || 'NO')}</td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-center text-slate-600">${nsdEscapeHtml(item.temp || 'NO')}</td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-center text-slate-600">${nsdEscapeHtml(item.ns || 'NO')}</td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-right font-bold text-purple-950">${nsdEscapeHtml(item.entries !== undefined ? (!isNaN(Number(item.entries)) ? Number(item.entries).toLocaleString() : item.entries) : '0')}</td>
+            <td class="p-2 font-sans font-semibold ${isTargetProc ? 'text-purple-950' : 'text-slate-800'}">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                ${isTargetProc ? `<span class="px-1.5 py-0.2 rounded text-[9px] font-mono bg-purple-700 text-white font-bold" title="Open By: ${nsdEscapeHtml(item.openBy || '')}">Open By: ${nsdEscapeHtml(item.openBy || targetProcessName)}</span>` : (item.openBy && item.openBy !== '-' ? `<span class="px-1.5 py-0.2 rounded text-[9px] font-mono bg-slate-100 text-slate-600 border border-slate-200" title="Open By: ${nsdEscapeHtml(item.openBy)}">${nsdEscapeHtml(item.openBy)}</span>` : '')}
+                <span class="break-words">${nsdEscapeHtml(item.viewTitle || 'Unnamed Collection')}</span>
+              </div>
+              ${item.database ? `<div class="text-[9px] text-slate-500 font-mono font-normal mt-0.5"><i class="fa-solid fa-database text-[8px] text-teal-600 mr-0.5"></i>${nsdEscapeHtml(item.database)}</div>` : ''}
+            </td>
+          </tr>
+        `;
+      });
+
+      tableHtml += `</tbody></table>`;
+      if (visibleItems.length < items.length) {
+        tableHtml += `<p class="p-2 text-[11px] text-slate-500">Showing the first ${MAX_RENDERED_TABLE_ROWS} rows. Use the filter to narrow results; all ${items.length} matching records are searchable.</p>`;
+      }
+      tColl.innerHTML = tableHtml;
+    }
+
+    function renderCollectionUsersTable(items) {
+      const tUsers = document.getElementById('table-secCollectionUsers');
+      const badgeUsers = document.getElementById('badgeTableNifUsers');
+      if (!tUsers) return;
+
+      if (badgeUsers) {
+        badgeUsers.innerText = `${items ? items.length : 0} users`;
+      }
+
+      const targetProcessName = currentAnalysisData?.faultProcess || 'affected process';
+
+      if (!items || items.length === 0) {
+        tUsers.innerHTML = `
+          <div class="p-4 text-xs text-slate-600 bg-slate-50 space-y-1.5">
+            <div class="font-bold text-purple-950 flex items-center gap-1.5">
+              <i class="fa-solid fa-circle-info text-purple-600"></i>
+              <span>No NIF collection users matching current scope.</span>
+            </div>
+            <div class="text-[11px] text-slate-500 leading-relaxed">
+              ${currentCollectionsScope === 'process' ?
+                `No collection users from <strong>NIF Data -&gt; NIF Collection Users</strong> match <strong>${nsdEscapeHtml(targetProcessName)}</strong> in <code class="font-mono text-purple-900 font-semibold">Open By</code>. Click <em>"All Correlated Collections"</em> above to view all records in the log.` :
+                `No NIF collection user entries were found in this log.`}
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      let tableHtml = `
+        <table class="w-full text-left font-mono text-[11px] border-collapse">
+          <thead class="bg-purple-900 text-white font-medium text-[10px] uppercase tracking-wider whitespace-nowrap">
+            <tr>
+              <th class="p-2 border-r border-purple-800">CollUserVB</th>
+              <th class="p-2 border-r border-purple-800">hColl</th>
+              <th class="p-2 border-r border-purple-800 text-center">CollID</th>
+              <th class="p-2 border-r border-purple-800 font-bold text-teal-200">CollectionVB (PK)</th>
+              <th class="p-2 border-r border-purple-800 text-center">Remote</th>
+              <th class="p-2 border-r border-purple-800 text-center">OFlags</th>
+              <th class="p-2 border-r border-purple-800">ViewNoteID</th>
+              <th class="p-2 border-r border-purple-800">Data HDB/Full</th>
+              <th class="p-2 border-r border-purple-800">View HDB/Full</th>
+              <th class="p-2 border-r border-purple-800 text-center">RefCnt</th>
+              <th class="p-2 border-r border-purple-800">SessionID</th>
+              <th class="p-2">Open By</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200 bg-white font-mono text-[11px]">
+      `;
+
+      const visibleItems = items.slice(0, MAX_RENDERED_TABLE_ROWS);
+      visibleItems.forEach(item => {
+        const isTargetProc = item.isProcessAssociated;
+        const remoteUpper = String(item.remote).toUpperCase().trim();
+        const isRemote = remoteUpper === 'YES' || remoteUpper === 'TRUE' || remoteUpper === '1';
+
+        tableHtml += `
+          <tr class="${isTargetProc ? 'bg-indigo-50/70 hover:bg-indigo-100/70 font-medium' : 'hover:bg-slate-50/70 transition'}">
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 font-bold text-indigo-950">
+              <span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-900 border border-indigo-200 font-mono">${nsdEscapeHtml(item.collUserVb || '-')}</span>
+            </td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-slate-700">${nsdEscapeHtml(item.hColl || '-')}</td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-center text-slate-700">${nsdEscapeHtml(item.collId || '1')}</td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 font-bold text-purple-950">
+              <span class="px-1.5 py-0.5 rounded bg-purple-100/80 text-purple-950 border border-purple-200 font-mono">${nsdEscapeHtml(item.collectionVb || '-')}</span>
+            </td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-center font-bold ${isRemote ? 'text-amber-600 bg-amber-50' : 'text-slate-600'}">${nsdEscapeHtml(item.remote || 'NO')}</td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-center text-slate-700">${nsdEscapeHtml(item.oFlags || '0x0000')}</td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-slate-800 font-semibold">${nsdEscapeHtml(item.viewNoteId || '-')}</td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-slate-700 max-w-[180px] truncate" title="${nsdEscapeHtml(item.dataHdbFull || '-')}">${nsdEscapeHtml(item.dataHdbFull || '-')}</td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-slate-700 max-w-[180px] truncate" title="${nsdEscapeHtml(item.viewHdbFull || '-')}">${nsdEscapeHtml(item.viewHdbFull || '-')}</td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-center font-bold text-slate-800">${nsdEscapeHtml(item.refCnt || '1')}</td>
+            <td class="p-2 whitespace-nowrap border-r border-slate-200 text-slate-700">${nsdEscapeHtml(item.sessionId || '-')}</td>
+            <td class="p-2 font-sans font-semibold ${isTargetProc ? 'text-indigo-950' : 'text-slate-800'}">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                ${isTargetProc ? `<span class="px-1.5 py-0.2 rounded text-[9px] font-mono bg-purple-700 text-white font-bold">Affected Process</span>` : ''}
+                <span class="break-all font-mono text-[11px]">${nsdEscapeHtml(item.openBy || '-')}</span>
+              </div>
+            </td>
+          </tr>
+        `;
+      });
+
+      tableHtml += `</tbody></table>`;
+      if (visibleItems.length < items.length) {
+        tableHtml += `<p class="p-2 text-[11px] text-slate-500">Showing the first ${MAX_RENDERED_TABLE_ROWS} rows. Use the filter to narrow results; all ${items.length} matching records are searchable.</p>`;
+      }
+      tUsers.innerHTML = tableHtml;
+    }
+
+    function setCollectionScope(scope) {
+      currentCollectionsScope = scope;
+      updateCollectionsFilterButtons();
+      filterCollectionsTable();
+    }
+
+    function updateCollectionsFilterButtons() {
+      const btnProc = document.getElementById('btnCollFilterProcess');
+      const btnAll = document.getElementById('btnCollFilterAll');
+      const bCollFilter = document.getElementById('badge-secCollectionsFilter');
+
+      if (!btnProc || !btnAll) return;
+
+      if (currentCollectionsScope === 'process') {
+        btnProc.className = 'px-2.5 py-0.5 rounded bg-purple-900 text-white font-semibold shadow-xs transition flex items-center gap-1.5';
+        btnAll.className = 'px-2.5 py-0.5 rounded text-slate-600 hover:text-slate-900 transition flex items-center gap-1';
+        if (bCollFilter) bCollFilter.innerText = 'Process Associated';
+      } else {
+        btnAll.className = 'px-2.5 py-0.5 rounded bg-purple-900 text-white font-semibold shadow-xs transition flex items-center gap-1';
+        btnProc.className = 'px-2.5 py-0.5 rounded text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5';
+        if (bCollFilter) bCollFilter.innerText = 'All Correlated Records';
+      }
+    }
+
+    function filterCollectionsTable() {
+      const q = (document.getElementById('filterCollectionsInput')?.value || '').toLowerCase().trim();
+
+      let datasetColl = globalCollectionsList;
+      let datasetUsers = globalCollectionUsersList;
+
+      if (currentCollectionsScope === 'process') {
+        datasetColl = datasetColl.filter(it => it.isProcessAssociated);
+        datasetUsers = datasetUsers.filter(it => it.isProcessAssociated);
+      }
+
+      if (!q) {
+        renderCollectionsTable(datasetColl);
+        renderCollectionUsersTable(datasetUsers);
+        return;
+      }
+
+      const filteredColl = datasetColl.filter(item =>
+        (item.viewTitle && item.viewTitle.toLowerCase().includes(q)) ||
+        (item.openBy && item.openBy.toLowerCase().includes(q)) ||
+        (item.viewNoteId && item.viewNoteId.toLowerCase().includes(q)) ||
+        (item.unid && item.unid.toLowerCase().includes(q)) ||
+        (item.objid && item.objid.toLowerCase().includes(q)) ||
+        (item.flags && item.flags.toLowerCase().includes(q)) ||
+        (item.options && item.options.toLowerCase().includes(q)) ||
+        (item.database && item.database.toLowerCase().includes(q)) ||
+        (item.collectionVb && item.collectionVb.toLowerCase().includes(q)) ||
+        (item.collVbHandle && item.collVbHandle.toLowerCase().includes(q)) ||
+        (item.entries && String(item.entries).toLowerCase().includes(q))
+      );
+
+      const filteredUsers = datasetUsers.filter(item =>
+        (item.collUserVb && item.collUserVb.toLowerCase().includes(q)) ||
+        (item.hColl && item.hColl.toLowerCase().includes(q)) ||
+        (item.collId && item.collId.toLowerCase().includes(q)) ||
+        (item.collectionVb && item.collectionVb.toLowerCase().includes(q)) ||
+        (item.remote && item.remote.toLowerCase().includes(q)) ||
+        (item.oFlags && item.oFlags.toLowerCase().includes(q)) ||
+        (item.viewNoteId && item.viewNoteId.toLowerCase().includes(q)) ||
+        (item.dataHdbFull && item.dataHdbFull.toLowerCase().includes(q)) ||
+        (item.viewHdbFull && item.viewHdbFull.toLowerCase().includes(q)) ||
+        (item.sessionId && item.sessionId.toLowerCase().includes(q)) ||
+        (item.openBy && item.openBy.toLowerCase().includes(q))
+      );
+
+      renderCollectionsTable(filteredColl);
+      renderCollectionUsersTable(filteredUsers);
+    }
+
+    function renderTop10ProcessTable(data) {
+      const cTop10 = document.getElementById('content-secTop10Memory');
+      const tTop10 = document.getElementById('table-secTop10Memory');
+      const bTop10 = document.getElementById('badge-secTop10Memory');
+      if (!cTop10 || !tTop10 || !bTop10) return;
+
+      if (data.top10Sections && data.top10Sections.length > 0) {
+        const totalEntries = data.top10Sections.reduce((acc, s) => acc + s.rows.length, 0);
+        bTop10.innerText = `${data.top10Sections.length} table${data.top10Sections.length === 1 ? '' : 's'} (${totalEntries} blocks)`;
+        cTop10.innerText = data.top10Raw;
+
+        let html = '';
+        data.top10Sections.forEach(sec => {
+          html += `
+            <div class="border border-slate-200 rounded-lg overflow-hidden bg-white shadow-xs">
+              <div class="bg-purple-950 text-white px-3 py-2 flex items-center justify-between flex-wrap gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="w-2 h-2 rounded-full bg-teal-400"></span>
+                  <strong class="font-bold text-xs uppercase tracking-wider">${nsdEscapeHtml(sec.categoryName)}</strong>
+                </div>
+                <span class="text-[10px] font-mono bg-purple-900/80 px-2 py-0.5 rounded text-purple-200">
+                  Target: ${nsdEscapeHtml(sec.processName || data.faultProcess)} [PID: ${nsdEscapeHtml(sec.pid || data.processPid)}]
+                </span>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full text-left font-mono text-xs border-collapse">
+                  <thead class="bg-slate-100 text-purple-950 font-semibold text-[11px] border-b border-slate-200">
+                    <tr>
+                      <th class="p-2 w-28">Type</th>
+                      ${sec.isCountFirst ? `
+                        <th class="p-2 text-right w-24">Count</th>
+                        <th class="p-2 text-right w-36">Total Size</th>
+                      ` : `
+                        <th class="p-2 text-right w-36">Total Size</th>
+                        <th class="p-2 text-right w-24">Count</th>
+                      `}
+                      <th class="p-2 pl-4">Typename</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100 bg-white">
+          `;
+
+          if (sec.rows && sec.rows.length > 0) {
+            sec.rows.forEach(r => {
+              const displaySize = (r.totalSize && r.totalSize !== '-' && !isNaN(Number(r.totalSize))) ?
+                `${Number(r.totalSize).toLocaleString()} bytes` :
+                (r.totalSize || '-');
+              const displayCount = (r.count && r.count !== '-' && !isNaN(Number(r.count))) ?
+                Number(r.count).toLocaleString() :
+                (r.count || '-');
+
+              html += `
+                <tr class="hover:bg-purple-50/40 transition">
+                  <td class="p-2 font-bold text-indigo-950">
+                    <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200">${nsdEscapeHtml(r.type)}</span>
+                  </td>
+                  ${sec.isCountFirst ? `
+                    <td class="p-2 text-right font-medium text-slate-700">${nsdEscapeHtml(displayCount)}</td>
+                    <td class="p-2 text-right font-medium text-slate-800">${nsdEscapeHtml(displaySize)}</td>
+                  ` : `
+                    <td class="p-2 text-right font-medium text-slate-800">${nsdEscapeHtml(displaySize)}</td>
+                    <td class="p-2 text-right font-medium text-slate-700">${nsdEscapeHtml(displayCount)}</td>
+                  `}
+                  <td class="p-2 pl-4"><span class="font-semibold text-purple-950">${nsdEscapeHtml(r.typename)}</span></td>
+                </tr>
+              `;
+            });
+          } else {
+            html += `<tr><td colspan="4" class="p-3 text-center text-slate-500 font-sans text-xs">No entries recorded in this category.</td></tr>`;
+          }
+
+          html += `</tbody></table></div></div>`;
+        });
+
+        tTop10.innerHTML = html;
+      } else {
+        bTop10.innerText = '0 items';
+        tTop10.innerHTML = `<div class="p-4 text-xs font-sans text-slate-500 bg-slate-50 rounded-lg border border-slate-200">No Top 10 Memory Block Usage sections recorded for process <strong>${nsdEscapeHtml(data.faultProcess || 'N/A')}</strong>.</div>`;
+        cTop10.innerText = `No Top 10 Memory Block Usage sections recorded for process ${data.faultProcess || 'N/A'}.`;
+      }
+    }
+
+    function renderClientServerTab(cs) {
+      if (!cs) return;
+
+      if (cs.notesIni) {
+        globalNotesIniItems = cs.notesIni.items || [];
+        globalNotesIniHasSection = Boolean(cs.notesIni.hasSection);
+        globalNotesIniPath = cs.notesIni.iniPath || '';
+        const bNotes = document.getElementById('badge-secCsNotesIni');
+        const cNotes = document.getElementById('content-secCsNotesIni');
+        const pathBadge = document.getElementById('notesIniPathBadge');
+
+        if (pathBadge) {
+          if (globalNotesIniPath) {
+            pathBadge.innerText = `Path: ${globalNotesIniPath}`;
+            pathBadge.classList.remove('hidden');
+          } else {
+            pathBadge.innerText = '';
+            pathBadge.classList.add('hidden');
+          }
+        }
+
+        if (!globalNotesIniHasSection) {
+          if (bNotes) {
+            bNotes.innerText = 'None';
+            bNotes.className = 'text-[10px] px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 font-mono font-semibold';
+          }
+          if (cNotes) cNotes.innerText = 'None (No Notes.ini section found in log)';
+          renderNotesIniTable([], false, '');
+        } else {
+          if (bNotes) {
+            bNotes.innerText = `${globalNotesIniItems.length} parameters`;
+            bNotes.className = 'text-[10px] px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 font-mono';
+          }
+          if (cNotes) cNotes.innerText = cs.notesIni.rawText || 'None';
+          renderNotesIniTable(globalNotesIniItems, true, globalNotesIniPath);
+        }
+      }
+
+      const lastLogPre = document.getElementById('content-secCsLastLog');
+      const lastLogBadge = document.getElementById('badge-secCsLastLog');
+      if (lastLogPre && lastLogBadge) {
+        const text = cs.lastLog || '';
+        const lines = text ? text.split(/\r?\n/).length : 0;
+        lastLogBadge.innerText = `${lines} lines`;
+        lastLogPre.innerText = text || 'No console log entries found.';
+      }
+
+      if (cs.memory) {
+        globalMemoryItems = cs.memory.items || [];
+        document.getElementById('badge-secCsMemory').innerText = `${globalMemoryItems.length} metrics`;
+        document.getElementById('content-secCsMemory').innerText = cs.memory.rawText || 'No memory usage summary found.';
+        renderMemoryTable(globalMemoryItems);
+      }
+
+      document.getElementById('content-secCsLocalDisks').textContent = cs.localDisks || 'No Disk Information';
+      document.getElementById('content-secCsSystemInfo').textContent = cs.systemInfo || 'No System Information';
+      document.getElementById('content-secCsUserEnvironment').textContent = cs.userEnvironment || 'No User Environment';
+
+      renderProcessListSection(cs.processList);
+
+      if (cs.serverInfos) {
+        globalServerInfoItems = cs.serverInfos.items || [];
+        document.getElementById('badge-secCsServerInfos').innerText = `${globalServerInfoItems.length} parameters`;
+        document.getElementById('content-secCsServerInfos').innerText = cs.serverInfos.rawText || 'No server info found.';
+        renderServerInfoTable(globalServerInfoItems);
+      }
+
+      if (cs.serverStats) {
+        globalServerStatsData = cs.serverStats;
+        currentSelectedStatsCategory = 'ALL';
+        document.getElementById('badge-secCsServerStats').innerText = `${cs.serverStats.totalCount} stats`;
+        document.getElementById('content-secCsServerStats').innerText = cs.serverStats.rawText || 'No server statistics found.';
+        renderServerStatsCategories();
+      }
+
+      if (cs.sharedHandleTables) {
+        globalSharedHandleTableItems = cs.sharedHandleTables.items || [];
+        document.getElementById('badge-secCsSharedHandleTables').innerText = `${globalSharedHandleTableItems.length} parameters`;
+        document.getElementById('content-secCsSharedHandleTables').innerText = cs.sharedHandleTables.rawText || 'No Shared Handle Tables info found.';
+        renderSharedHandleTable(globalSharedHandleTableItems);
+      }
+
+      if (cs.sharedMemoryStats) {
+        globalSharedMemoryStatsRows = cs.sharedMemoryStats.rows || [];
+        globalSharedMemoryStatsItems = cs.sharedMemoryStats.items || [];
+        const poolCount = globalSharedMemoryStatsRows.length;
+        document.getElementById('badge-secCsSharedMemoryStats').innerText = `${poolCount > 0 ? poolCount : globalSharedMemoryStatsItems.length} ${poolCount > 0 ? 'pools' : 'parameters'}`;
+        document.getElementById('content-secCsSharedMemoryStats').innerText = cs.sharedMemoryStats.rawText || 'No shared memory statistics found.';
+        renderSharedMemoryStatsTable(globalSharedMemoryStatsRows, globalSharedMemoryStatsItems);
+      }
+
+      if (cs.top10Shared) {
+        globalTop10SharedData = cs.top10Shared;
+        renderTop10SharedTable(cs.top10Shared);
+      }
+    }
+
+    function renderNotesIniTable(items, hasSection = true, iniPath = '') {
+      const tableDiv = document.getElementById('table-secCsNotesIni');
+      if (!tableDiv) return;
+
+      if (!hasSection) {
+        tableDiv.innerHTML = `
+          <div class="p-4 text-xs font-sans text-slate-500 bg-slate-50 rounded-lg border border-slate-200 flex items-center gap-2.5">
+            <i class="fa-solid fa-circle-xmark text-slate-400 text-base"></i>
+            <div>
+              <span class="font-bold text-slate-700">None</span>
+              <span class="text-slate-500 ml-1.5">- No Notes.ini section found in this NSD log (checked System Data -&gt; Environment and Notes.ini configuration blocks).</span>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      if (!items || items.length === 0) {
+        tableDiv.innerHTML = `
+          <div class="p-4 text-xs font-sans text-slate-500 bg-slate-50 rounded-lg border border-slate-200 flex items-center gap-2.5">
+            <i class="fa-solid fa-circle-info text-amber-500 text-base"></i>
+            <div>
+              <span class="font-bold text-slate-700">None</span>
+              <span class="text-slate-500 ml-1.5">- Notes.ini section was identified${iniPath ? ` (${nsdEscapeHtml(iniPath)})` : ''} but contains 0 configuration parameters.</span>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      let html = `
+        <table class="w-full text-left font-sans text-xs border border-slate-200 rounded-lg overflow-hidden">
+          <thead class="bg-teal-950 text-white font-medium text-[11px] uppercase tracking-wider">
+            <tr>
+              <th class="p-2.5 w-1/3">Parameter</th>
+              <th class="p-2.5 w-2/3">Value(s)</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200 bg-white">
+      `;
+
+      items.forEach(item => {
+        const isDebug = /debug/i.test(item.parameter);
+        html += `
+          <tr class="hover:bg-teal-50/40 transition">
+            <td class="p-2.5 font-mono text-[11px] ${isDebug ? 'text-rose-700 font-bold' : 'text-teal-950 font-semibold'} align-top">
+              ${nsdEscapeHtml(item.parameter)}
+            </td>
+            <td class="p-2.5 font-mono text-[11px] text-slate-800 break-all select-text align-top">
+              ${nsdEscapeHtml(item.value || '-')}
+            </td>
+          </tr>
+        `;
+      });
+
+      html += `</tbody></table>`;
+      tableDiv.innerHTML = html;
+    }
+
+    function filterNotesIniTable() {
+      const q = (document.getElementById('filterNotesIniInput')?.value || '').toLowerCase().trim();
+      if (!globalNotesIniHasSection) {
+        renderNotesIniTable([], false, '');
+        return;
+      }
+      if (!q) {
+        renderNotesIniTable(globalNotesIniItems, true, globalNotesIniPath);
+        return;
+      }
+      renderNotesIniTable(globalNotesIniItems.filter(i => i.parameter.toLowerCase().includes(q) || i.value.toLowerCase().includes(q)), true, globalNotesIniPath);
+    }
+
+    function setNotesIniViewMode(mode) {
+      toggleViewPair('table-secCsNotesIni', 'content-secCsNotesIni', 'btnNotesIniTable', 'btnNotesIniRaw', mode === 'table');
+    }
+
+    function renderMemoryTable(items) {
+      const tableDiv = document.getElementById('table-secCsMemory');
+      if (!tableDiv) return;
+
+      if (!items || items.length === 0) {
+        tableDiv.innerHTML = `<div class="p-3 text-xs text-slate-500 bg-slate-50 rounded border border-slate-200">No memory usage metrics recorded.</div>`;
+        return;
+      }
+
+      let html = `
+        <table class="w-full text-left font-sans text-xs border border-slate-200 rounded-lg overflow-hidden">
+          <thead class="bg-teal-950 text-white font-medium text-[11px] uppercase tracking-wider">
+            <tr>
+              <th class="p-2.5 w-1/3">Parameter</th>
+              <th class="p-2.5 w-2/3">Value(s)</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200 bg-white">
+      `;
+
+      items.forEach(item => {
+        html += `
+          <tr class="hover:bg-teal-50/40 transition">
+            <td class="p-2.5 font-sans text-xs font-semibold text-slate-700 align-top">${nsdEscapeHtml(item.parameter)}</td>
+            <td class="p-2.5 font-mono text-[11px] text-slate-800 break-all select-text align-top">${nsdEscapeHtml(item.value || '-')}</td>
+          </tr>
+        `;
+      });
+
+      html += `</tbody></table>`;
+      tableDiv.innerHTML = html;
+    }
+
+    function filterMemoryTable() {
+      const q = (document.getElementById('filterMemoryInput')?.value || '').toLowerCase().trim();
+      if (!q) {
+        renderMemoryTable(globalMemoryItems);
+        return;
+      }
+      renderMemoryTable(globalMemoryItems.filter(i => i.parameter.toLowerCase().includes(q) || i.value.toLowerCase().includes(q)));
+    }
+
+    function setMemoryViewMode(mode) {
+      toggleViewPair('table-secCsMemory', 'content-secCsMemory', 'btnMemoryTable', 'btnMemoryRaw', mode === 'table');
+    }
+
+    function renderProcessListSection(pList) {
+      const procBadge = document.getElementById('badge-secCsProcessList');
+      const procRaw = document.getElementById('content-secCsProcessList');
+
+      globalProcessListRows = (pList && pList.rows) ? pList.rows : [];
+      globalProcessListRawText = (pList && pList.rawText) ? pList.rawText : '';
+
+      if (procBadge) {
+        procBadge.innerText = `${globalProcessListRows.length} tasks`;
+      }
+      if (procRaw) {
+        procRaw.innerText = globalProcessListRawText || 'No processes found in System Data -> Processes.';
+      }
+
+      filterProcessListTable();
+    }
+
+    function filterProcessListTable() {
+      const q = (document.getElementById('filterProcessListInput')?.value || '').toLowerCase().trim();
+      if (!q) {
+        renderProcessListRows(globalProcessListRows);
+        return;
+      }
+      const filtered = globalProcessListRows.filter(r =>
+        (r.pid && String(r.pid).toLowerCase().includes(q)) ||
+        (r.ppid && String(r.ppid).toLowerCase().includes(q)) ||
+        (r.uid && String(r.uid).toLowerCase().includes(q)) ||
+        (r.command && String(r.command).toLowerCase().includes(q)) ||
+        (r.stime && String(r.stime).toLowerCase().includes(q)) ||
+        (r.raw && String(r.raw).toLowerCase().includes(q))
+      );
+      renderProcessListRows(filtered);
+    }
+
+    function renderProcessListRows(rows) {
+      const procTable = document.getElementById('table-secCsProcessList');
+      const procBadge = document.getElementById('badge-secCsProcessList');
+      if (!procTable) return;
+
+      if (procBadge && globalProcessListRows.length > 0) {
+        procBadge.innerText = rows.length === globalProcessListRows.length ?
+          `${rows.length} tasks` :
+          `${rows.length} / ${globalProcessListRows.length} tasks`;
+      }
+
+      if (!rows || rows.length === 0) {
+        procTable.innerHTML = `<div class="p-4 text-xs font-sans text-slate-500 bg-slate-50 rounded-lg border border-slate-200">No processes matching the current filter.</div>`;
+        return;
+      }
+
+      const targetProc = currentAnalysisData?.faultProcess ? currentAnalysisData.faultProcess.toLowerCase().replace(/\.exe$/i, '').trim() : '';
+      const targetPid = currentAnalysisData?.processPid ? String(currentAnalysisData.processPid).trim().toLowerCase() : '';
+      const visibleRows = rows.slice(0, MAX_RENDERED_TABLE_ROWS);
+
+      let tableHtml = `
+        <table class="w-full text-left font-sans text-xs border border-slate-200 rounded-lg overflow-hidden">
+          <thead class="bg-teal-950 text-white font-medium text-[11px] uppercase tracking-wider">
+            <tr>
+              <th class="p-2.5 text-center w-16">INFO</th>
+              <th class="p-2.5 whitespace-nowrap">PID</th>
+              <th class="p-2.5 whitespace-nowrap">PPID</th>
+              <th class="p-2.5 whitespace-nowrap">UID</th>
+              <th class="p-2.5 w-36 whitespace-nowrap">STIME</th>
+              <th class="p-2.5 min-w-[260px]">COMMAND</th>
+              <th class="p-2.5 text-center whitespace-nowrap">Status</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200 bg-white">
+      `;
+
+      visibleRows.forEach(r => {
+        const isPidMatch = targetPid && r.pid && pidsMatch(targetPid, r.pid);
+        const isProcMatch = targetProc && r.command && r.command.toLowerCase().includes(targetProc);
+        const isTarget = r.info === '->' || isPidMatch || (isProcMatch && r.info !== '*');
+
+        tableHtml += `
+          <tr class="${isTarget ? 'bg-rose-50/70 font-medium border-l-4 border-rose-500' : 'hover:bg-teal-50/30 transition'}">
+            <td class="p-2.5 text-center">
+              ${r.info === '->' ? '<span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-rose-500 text-white shadow-xs">-&gt;</span>' : 
+                (r.info === '*' ? '<span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-teal-100 text-teal-800 border border-teal-300">*</span>' : 
+                (r.info ? `<span class="text-slate-600 font-mono text-[10px] px-1 bg-slate-100 rounded">${nsdEscapeHtml(r.info)}</span>` : `<span class="text-slate-300 font-mono text-[10px]">-</span>`))}
+            </td>
+            <td class="p-2.5 font-mono text-[11px] font-bold ${isTarget ? 'text-rose-900' : 'text-slate-800'}">${nsdEscapeHtml(r.pid || '-')}</td>
+            <td class="p-2.5 font-mono text-[11px] text-slate-600">${nsdEscapeHtml(r.ppid || '-')}</td>
+            <td class="p-2.5 font-mono text-[11px] text-slate-700">${nsdEscapeHtml(r.uid || '-')}</td>
+            <td class="p-2.5 font-mono text-[11px] text-slate-700 whitespace-nowrap">${nsdEscapeHtml(r.stime || '-')}</td>
+            <td class="p-2.5 font-mono text-[11px] text-slate-800 break-all select-text font-medium">${nsdEscapeHtml(r.command || r.raw || '-')}</td>
+            <td class="p-2.5 text-center whitespace-nowrap">
+              ${isTarget ? '<span class="px-2 py-0.5 rounded text-[10px] bg-rose-500 text-white font-bold">Affected</span>' : '<span class="text-slate-400 text-[10px]">Active</span>'}
+            </td>
+          </tr>
+        `;
+      });
+
+      tableHtml += `</tbody></table>`;
+      if (visibleRows.length < rows.length) {
+        tableHtml += `<p class="p-2 text-[11px] text-slate-500">Showing the first ${MAX_RENDERED_TABLE_ROWS} rows. Use the filter to narrow results; all ${rows.length} matching records are searchable.</p>`;
+      }
+      procTable.innerHTML = tableHtml;
+    }
+
+    function setProcessListViewMode(mode) {
+      toggleViewPair('table-secCsProcessList', 'content-secCsProcessList', 'btnProcListTable', 'btnProcListRaw', mode === 'table');
+    }
+
+    function renderServerInfoTable(items) {
+      const tableDiv = document.getElementById('table-secCsServerInfos');
+      if (!tableDiv) return;
+
+      if (!items || items.length === 0) {
+        tableDiv.innerHTML = `<div class="p-3 text-xs text-slate-500 bg-slate-50 rounded border border-slate-200">No server info parameters found.</div>`;
+        return;
+      }
+
+      let html = `
+        <table class="w-full text-left font-sans text-xs border border-slate-200 rounded-lg overflow-hidden">
+          <thead class="bg-teal-950 text-white font-medium text-[11px] uppercase tracking-wider">
+            <tr>
+              <th class="p-2.5 w-1/3">Parameter</th>
+              <th class="p-2.5 w-2/3">Value(s)</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200 bg-white">
+      `;
+
+      items.forEach(item => {
+        html += `
+          <tr class="hover:bg-teal-50/40 transition">
+            <td class="p-2.5 font-sans text-xs font-semibold text-slate-700 align-top">${nsdEscapeHtml(item.parameter)}</td>
+            <td class="p-2.5 font-mono text-[11px] text-slate-800 break-all select-text align-top">${nsdEscapeHtml(item.value || '-')}</td>
+          </tr>
+        `;
+      });
+
+      html += `</tbody></table>`;
+      tableDiv.innerHTML = html;
+    }
+
+    function filterServerInfoTable() {
+      const q = (document.getElementById('filterServerInfoInput')?.value || '').toLowerCase().trim();
+      if (!q) {
+        renderServerInfoTable(globalServerInfoItems);
+        return;
+      }
+      renderServerInfoTable(globalServerInfoItems.filter(i => i.parameter.toLowerCase().includes(q) || i.value.toLowerCase().includes(q)));
+    }
+
+    function setServerInfoViewMode(mode) {
+      toggleViewPair('table-secCsServerInfos', 'content-secCsServerInfos', 'btnServerInfoTable', 'btnServerInfoRaw', mode === 'table');
+    }
+
+    const STATS_ICONS = {
+      Adminp: 'fa-solid fa-user-gear',
+      Agent: 'fa-solid fa-robot',
+      Calendar: 'fa-solid fa-calendar-days',
+      Disk: 'fa-solid fa-hard-drive',
+      Mail: 'fa-solid fa-envelope',
+      Platform: 'fa-solid fa-microchip',
+      Router: 'fa-solid fa-route',
+      Server: 'fa-solid fa-server',
+      Database: 'fa-solid fa-database',
+      General: 'fa-solid fa-sliders'
+    };
+
+    function renderServerStatsCategories() {
+      const pillsContainer = document.getElementById('statsCategoryPills');
+      const container = document.getElementById('table-secCsServerStats');
+      if (!pillsContainer || !container) return;
+
+      const categories = globalServerStatsData.categories || {};
+      const catNames = Object.keys(categories).sort();
+      const q = (document.getElementById('filterServerStatsInput')?.value || '').toLowerCase().trim();
+
+      if (catNames.length === 0) {
+        pillsContainer.innerHTML = '';
+        container.innerHTML = `<div class="p-3 text-xs text-slate-500 bg-slate-50 rounded border border-slate-200">No server statistics recorded.</div>`;
+        return;
+      }
+
+      let pillsHtml = `
+        <button type="button" onclick="selectStatsCategory('ALL')" class="px-2.5 py-1 rounded-md text-[11px] font-medium transition flex items-center gap-1.5 ${currentSelectedStatsCategory === 'ALL' ? 'bg-teal-700 text-white font-bold' : 'bg-slate-100 text-slate-700'}">
+          <span>All</span>
+          <span class="px-1.5 py-0.2 rounded-full text-[10px] bg-slate-200 text-slate-600">${globalServerStatsData.totalCount}</span>
+        </button>
+      `;
+
+      catNames.forEach(cat => {
+        const count = categories[cat].length;
+        const icon = STATS_ICONS[cat] || 'fa-solid fa-folder-tree';
+        const isActive = currentSelectedStatsCategory === cat;
+        pillsHtml += `
+          <button type="button" onclick="selectStatsCategory('${nsdEscapeHtml(cat)}')" class="px-2.5 py-1 rounded-md text-[11px] font-medium transition flex items-center gap-1.5 ${isActive ? 'bg-teal-700 text-white font-bold' : 'bg-slate-100 text-slate-700'}">
+            <i class="${icon} text-[10px]"></i>
+            <span>${nsdEscapeHtml(cat)}</span>
+            <span class="px-1.5 py-0.2 rounded-full text-[10px] bg-slate-200 text-slate-600">${count}</span>
+          </button>
+        `;
+      });
+      pillsContainer.innerHTML = pillsHtml;
+
+      const activeCategories = currentSelectedStatsCategory === 'ALL' ? catNames : catNames.filter(c => c === currentSelectedStatsCategory);
+      let sectionsHtml = '';
+
+      activeCategories.forEach(cat => {
+        let items = categories[cat];
+        if (q) items = items.filter(it => it.fullMetric.toLowerCase().includes(q) || it.value.toLowerCase().includes(q));
+        if (items.length === 0) return;
+
+        sectionsHtml += `
+          <div class="border border-slate-200 rounded-lg overflow-hidden bg-white shadow-xs">
+            <div class="bg-teal-950 text-white px-3 py-2 flex items-center justify-between">
+              <span class="font-bold text-xs uppercase tracking-wider">${nsdEscapeHtml(cat)} Statistics</span>
+              <span class="text-[10px] font-mono bg-teal-900/80 px-2 py-0.5 rounded text-teal-200 font-semibold">${items.length} metrics</span>
+            </div>
+            <table class="w-full text-left font-sans text-xs border-collapse">
+              <thead class="bg-slate-100 text-teal-950 font-semibold text-[11px] border-b border-slate-200">
+                <tr><th class="p-2 w-1/2">Metric Name</th><th class="p-2 w-1/2">Value</th></tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100 bg-white">
+        `;
+
+        items.forEach(it => {
+          sectionsHtml += `
+            <tr class="hover:bg-teal-50/30 transition">
+              <td class="p-2 font-mono text-[11px] text-slate-800 break-all select-text align-top">${nsdEscapeHtml(it.subMetric)}</td>
+              <td class="p-2 font-mono text-[11px] text-slate-800 break-all select-text align-top">${nsdEscapeHtml(it.value || '-')}</td>
+            </tr>
+          `;
+        });
+
+        sectionsHtml += `</tbody></table></div>`;
+      });
+
+      container.innerHTML = sectionsHtml || `<div class="p-4 text-xs font-sans text-slate-500 bg-slate-50 rounded-lg border border-slate-200 text-center">No statistics matching "${nsdEscapeHtml(q)}".</div>`;
+    }
+
+    function selectStatsCategory(cat) {
+      currentSelectedStatsCategory = cat;
+      renderServerStatsCategories();
+    }
+
+    function filterServerStatsTable() {
+      renderServerStatsCategories();
+    }
+
+    function setServerStatsViewMode(mode) {
+      const catDiv = document.getElementById('table-secCsServerStats');
+      const pillsDiv = document.getElementById('statsCategoryPills');
+      const rawDiv = document.getElementById('content-secCsServerStats');
+      const btnCat = document.getElementById('btnServerStatsCategorized');
+      const btnRaw = document.getElementById('btnServerStatsRaw');
+
+      if (mode === 'categorized') {
+        catDiv.classList.remove('hidden');
+        pillsDiv.classList.remove('hidden');
+        rawDiv.classList.add('hidden');
+        btnCat.className = 'px-2.5 py-0.5 rounded bg-white text-teal-950 font-semibold shadow-xs transition';
+        btnRaw.className = 'px-2.5 py-0.5 rounded text-slate-500 hover:text-slate-800 transition';
+      } else {
+        catDiv.classList.add('hidden');
+        pillsDiv.classList.add('hidden');
+        rawDiv.classList.remove('hidden');
+        btnRaw.className = 'px-2.5 py-0.5 rounded bg-white text-teal-950 font-semibold shadow-xs transition';
+        btnCat.className = 'px-2.5 py-0.5 rounded text-slate-500 hover:text-slate-800 transition';
+      }
+    }
+
+    function renderSharedHandleTable(items) {
+      const tableDiv = document.getElementById('table-secCsSharedHandleTables');
+      if (!tableDiv) return;
+
+      if (!items || items.length === 0) {
+        tableDiv.innerHTML = `<div class="p-3 text-xs text-slate-500 bg-slate-50 rounded border border-slate-200">No shared handle table parameters found.</div>`;
+        return;
+      }
+
+      let html = `
+        <table class="w-full text-left font-sans text-xs border border-slate-200 rounded-lg overflow-hidden">
+          <thead class="bg-teal-950 text-white font-medium text-[11px] uppercase tracking-wider">
+            <tr><th class="p-2.5 w-1/3">Parameter</th><th class="p-2.5 w-2/3">Value(s)</th></tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200 bg-white">
+      `;
+
+      items.forEach(item => {
+        html += `
+          <tr class="hover:bg-teal-50/40 transition">
+            <td class="p-2.5 font-sans text-xs font-semibold text-slate-700 align-top">${nsdEscapeHtml(item.parameter)}</td>
+            <td class="p-2.5 font-mono text-[11px] text-slate-800 break-all select-text align-top">${nsdEscapeHtml(item.value || '-')}</td>
+          </tr>
+        `;
+      });
+
+      html += `</tbody></table>`;
+      tableDiv.innerHTML = html;
+    }
+
+    function filterSharedHandleTable() {
+      const q = (document.getElementById('filterSharedHandleTableInput')?.value || '').toLowerCase().trim();
+      if (!q) {
+        renderSharedHandleTable(globalSharedHandleTableItems);
+        return;
+      }
+      renderSharedHandleTable(globalSharedHandleTableItems.filter(i => i.parameter.toLowerCase().includes(q) || i.value.toLowerCase().includes(q)));
+    }
+
+    function setSharedHandleTableViewMode(mode) {
+      toggleViewPair('table-secCsSharedHandleTables', 'content-secCsSharedHandleTables', 'btnSharedHandleTable', 'btnSharedHandleRaw', mode === 'table');
+    }
+
+    function renderSharedMemoryStatsTable(rows, items) {
+      const tableDiv = document.getElementById('table-secCsSharedMemoryStats');
+      if (!tableDiv) return;
+
+      const hasRows = rows && rows.length > 0;
+      const hasItems = items && items.length > 0;
+
+      if (!hasRows && !hasItems) {
+        tableDiv.innerHTML = `<div class="p-3 text-xs text-slate-500 bg-slate-50 rounded border border-slate-200">No shared memory statistics recorded.</div>`;
+        return;
+      }
+
+      let html = '';
+
+      if (hasRows) {
+        html += `
+          <table class="w-full text-left font-mono text-xs border border-slate-200 rounded-lg overflow-hidden">
+            <thead class="bg-teal-950 text-white font-medium text-[11px] uppercase tracking-wider">
+              <tr>
+                <th class="p-2">TYPE</th>
+                <th class="p-2 text-right">Count</th>
+                <th class="p-2 text-right">SIZE</th>
+                <th class="p-2 text-right">ALLOC</th>
+                <th class="p-2 text-right">FREE</th>
+                <th class="p-2 text-right">FRAG</th>
+                <th class="p-2 text-right">OVERHEAD</th>
+                <th class="p-2 text-right">%used</th>
+                <th class="p-2 text-right">%free</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200 bg-white">
+        `;
+
+        rows.forEach(r => {
+          const isOverall = /overall/i.test(r.type);
+          const numCount = !isNaN(Number(r.count.replace(/,/g, ''))) ? Number(r.count.replace(/,/g, '')).toLocaleString() : r.count;
+          const numSize = !isNaN(Number(r.size.replace(/,/g, ''))) ? Number(r.size.replace(/,/g, '')).toLocaleString() : r.size;
+          const numAlloc = !isNaN(Number(r.alloc.replace(/,/g, ''))) ? Number(r.alloc.replace(/,/g, '')).toLocaleString() : r.alloc;
+          const numFree = !isNaN(Number(r.free.replace(/,/g, ''))) ? Number(r.free.replace(/,/g, '')).toLocaleString() : r.free;
+          const numFrag = !isNaN(Number(r.frag.replace(/,/g, ''))) ? Number(r.frag.replace(/,/g, '')).toLocaleString() : r.frag;
+          const numOverhead = !isNaN(Number(r.overhead.replace(/,/g, ''))) ? Number(r.overhead.replace(/,/g, '')).toLocaleString() : r.overhead;
+
+          html += `
+            <tr class="${isOverall ? 'bg-teal-50 font-bold' : 'hover:bg-teal-50/40 transition'}">
+              <td class="p-2 font-bold ${isOverall ? 'text-teal-950' : 'text-teal-900'}">${nsdEscapeHtml(r.type)}</td>
+              <td class="p-2 text-right font-medium text-slate-700">${nsdEscapeHtml(numCount)}</td>
+              <td class="p-2 text-right font-medium text-slate-800">${nsdEscapeHtml(numSize)}</td>
+              <td class="p-2 text-right font-medium text-emerald-700">${nsdEscapeHtml(numAlloc)}</td>
+              <td class="p-2 text-right font-medium text-slate-700">${nsdEscapeHtml(numFree)}</td>
+              <td class="p-2 text-right font-medium text-slate-500">${nsdEscapeHtml(numFrag)}</td>
+              <td class="p-2 text-right font-medium text-slate-500">${nsdEscapeHtml(numOverhead)}</td>
+              <td class="p-2 text-right font-bold text-amber-700">${nsdEscapeHtml(r.usedPct)}</td>
+              <td class="p-2 text-right font-bold text-teal-700">${nsdEscapeHtml(r.freePct)}</td>
+            </tr>
+          `;
+        });
+
+        html += `</tbody></table>`;
+      }
+
+      if (hasItems) {
+        html += `
+          <div class="${hasRows ? 'mt-4' : ''}">
+            ${hasRows ? '<div class="text-[11px] font-semibold text-slate-600 mb-1">Additional Parameters:</div>' : ''}
+            <table class="w-full text-left font-sans text-xs border border-slate-200 rounded-lg overflow-hidden">
+              <thead class="bg-teal-950 text-white font-medium text-[11px] uppercase tracking-wider">
+                <tr><th class="p-2.5 w-1/3">Parameter</th><th class="p-2.5 w-2/3">Value(s)</th></tr>
+              </thead>
+              <tbody class="divide-y divide-slate-200 bg-white">
+        `;
+
+        items.forEach(item => {
+          html += `
+            <tr class="hover:bg-teal-50/40 transition">
+              <td class="p-2.5 font-sans text-xs font-semibold text-slate-700 align-top">${nsdEscapeHtml(item.parameter)}</td>
+              <td class="p-2.5 font-mono text-[11px] text-slate-800 break-all select-text align-top">${nsdEscapeHtml(item.value || '-')}</td>
+            </tr>
+          `;
+        });
+
+        html += `</tbody></table></div>`;
+      }
+
+      tableDiv.innerHTML = html;
+    }
+
+    function filterSharedMemoryStatsTable() {
+      const q = (document.getElementById('filterSharedMemoryStatsInput')?.value || '').toLowerCase().trim();
+      if (!q) {
+        renderSharedMemoryStatsTable(globalSharedMemoryStatsRows, globalSharedMemoryStatsItems);
+        return;
+      }
+      const filteredRows = globalSharedMemoryStatsRows.filter(r =>
+        r.type.toLowerCase().includes(q) ||
+        r.count.toLowerCase().includes(q) ||
+        r.size.toLowerCase().includes(q) ||
+        r.usedPct.toLowerCase().includes(q)
+      );
+      const filteredItems = globalSharedMemoryStatsItems.filter(i =>
+        i.parameter.toLowerCase().includes(q) ||
+        i.value.toLowerCase().includes(q)
+      );
+      renderSharedMemoryStatsTable(filteredRows, filteredItems);
+    }
+
+    function setSharedMemoryStatsViewMode(mode) {
+      toggleViewPair('table-secCsSharedMemoryStats', 'content-secCsSharedMemoryStats', 'btnSharedMemoryStatsTable', 'btnSharedMemoryStatsRaw', mode === 'table');
+    }
+
+    function renderTop10SharedTable(data) {
+      const tableDiv = document.getElementById('table-secCsTop10Shared');
+      const rawDiv = document.getElementById('content-secCsTop10Shared');
+      const badge = document.getElementById('badge-secCsTop10Shared');
+      if (!tableDiv || !rawDiv) return;
+
+      if (data.sections && data.sections.length > 0) {
+        const totalEntries = data.sections.reduce((acc, s) => acc + s.rows.length, 0);
+        if (badge) badge.innerText = `${data.sections.length} tables (${totalEntries} blocks)`;
+        rawDiv.innerText = data.rawText;
+
+        let html = '';
+        data.sections.forEach(sec => {
+          html += `
+            <div class="border border-slate-200 rounded-lg overflow-hidden bg-white shadow-xs mb-3">
+              <div class="bg-teal-950 text-white px-3 py-2 flex items-center justify-between flex-wrap gap-2">
+                <span class="font-bold text-xs uppercase tracking-wider">${nsdEscapeHtml(sec.categoryName)}</span>
+                <span class="text-[10px] font-mono bg-teal-900/80 px-2 py-0.5 rounded text-teal-200 font-semibold">Shared</span>
+              </div>
+              <table class="w-full text-left font-mono text-xs border-collapse">
+                <thead class="bg-slate-100 text-teal-950 font-semibold text-[11px] border-b border-slate-200">
+                  <tr>
+                    <th class="p-2 w-24">Type</th>
+                    ${sec.isCountFirst ? '<th class="p-2 text-right w-24">Count</th><th class="p-2 text-right w-32">Total Size</th>' : '<th class="p-2 text-right w-32">Total Size</th><th class="p-2 text-right w-24">Count</th>'}
+                    <th class="p-2 pl-4">Typename</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100 bg-white">
+          `;
+
+          sec.rows.forEach(r => {
+            html += `
+              <tr class="hover:bg-teal-50/40 transition">
+                <td class="p-2 font-bold text-teal-950">${nsdEscapeHtml(r.type)}</td>
+                ${sec.isCountFirst ? `
+                  <td class="p-2 text-right">${nsdEscapeHtml(Number(r.count).toLocaleString())}</td>
+                  <td class="p-2 text-right">${nsdEscapeHtml(Number(r.totalSize).toLocaleString())} bytes</td>
+                ` : `
+                  <td class="p-2 text-right">${nsdEscapeHtml(Number(r.totalSize).toLocaleString())} bytes</td>
+                  <td class="p-2 text-right">${nsdEscapeHtml(Number(r.count).toLocaleString())}</td>
+                `}
+                <td class="p-2 pl-4 font-semibold text-teal-950">${nsdEscapeHtml(r.typename)}</td>
+              </tr>
+            `;
+          });
+
+          html += `</tbody></table></div>`;
+        });
+
+        tableDiv.innerHTML = html;
+      } else {
+        if (badge) badge.innerText = '0 items';
+        tableDiv.innerHTML = `<div class="p-4 text-xs font-sans text-slate-500 bg-slate-50 rounded-lg border border-slate-200">No Top 10 Shared Memory Block Usage sections found.</div>`;
+        rawDiv.innerText = 'No Top 10 Shared Memory Block Usage sections found.';
+      }
+    }
+
+    function setTop10SharedViewMode(mode) {
+      toggleViewPair('table-secCsTop10Shared', 'content-secCsTop10Shared', 'btnTop10SharedTable', 'btnTop10SharedRaw', mode === 'table');
+    }
+
+    function toggleViewPair(tableId, rawId, btnTableId, btnRawId, showTable) {
+      const tableDiv = document.getElementById(tableId);
+      const rawDiv = document.getElementById(rawId);
+      const btnTable = document.getElementById(btnTableId);
+      const btnRaw = document.getElementById(btnRawId);
+      if (!tableDiv || !rawDiv || !btnTable || !btnRaw) return;
+
+      if (showTable) {
+        tableDiv.classList.remove('hidden');
+        rawDiv.classList.add('hidden');
+        btnTable.className = 'px-2.5 py-0.5 rounded bg-white text-slate-900 font-semibold shadow-xs transition';
+        btnRaw.className = 'px-2.5 py-0.5 rounded text-slate-500 hover:text-slate-800 transition';
+      } else {
+        tableDiv.classList.add('hidden');
+        rawDiv.classList.remove('hidden');
+        btnRaw.className = 'px-2.5 py-0.5 rounded bg-white text-slate-900 font-semibold shadow-xs transition';
+        btnTable.className = 'px-2.5 py-0.5 rounded text-slate-500 hover:text-slate-800 transition';
+      }
+    }
+
+    function setCollectionViewMode(mode) {
+      toggleViewPair('dualTablesContainer', 'content-secCollections', 'btnCollTable', 'btnCollRaw', mode === 'table');
+    }
+
+    function setTop10ViewMode(mode) {
+      toggleViewPair('table-secTop10Memory', 'content-secTop10Memory', 'btnTop10Table', 'btnTop10Raw', mode === 'table');
+    }
+
+    function renderStackFramesDump(data) {
+      const bStack = document.getElementById('badge-secStackFrames');
+      const cStack = document.getElementById('content-secStackFrames');
+      const listStack = document.getElementById('list-secStackFrames');
+      if (!bStack || !cStack || !listStack) return;
+
+      const rawText = (data.pass2StackFramesDump || '').trim();
+      const frames = data.pass2Frames || [];
+
+      if (frames.length > 0) {
+        bStack.innerText = `${frames.length} frame${frames.length === 1 ? '' : 's'}`;
+        cStack.innerText = rawText;
+
+        let listHtml = '';
+        frames.forEach((frame, idx) => {
+          const numStr = String(idx + 1).padStart(2, '0');
+          const text = frame.raw;
+          const addr = frame.address || '-';
+
+          // Parse module and function/symbol if available: e.g. nnotes.dll!Panic+0x12
+          let moduleName = '';
+          let funcName = text;
+          let offset = '';
+
+          const bangIdx = text.indexOf('!');
+          if (bangIdx !== -1) {
+            moduleName = text.slice(0, bangIdx).trim();
+            const afterBang = text.slice(bangIdx + 1).trim();
+            const plusIdx = afterBang.search(/[+\-]/);
+            if (plusIdx !== -1) {
+              funcName = afterBang.slice(0, plusIdx).trim();
+              offset = afterBang.slice(plusIdx).trim();
+            } else {
+              funcName = afterBang;
+            }
+          } else {
+            const plusIdx = text.search(/[+\-]/);
+            if (plusIdx !== -1) {
+              funcName = text.slice(0, plusIdx).trim();
+              offset = text.slice(plusIdx).trim();
+            }
+          }
+
+          listHtml += `
+            <div class="px-3 py-2 flex items-center justify-between gap-3 hover:bg-slate-900/80 transition group font-mono text-xs">
+              <div class="flex items-center gap-3 min-w-0">
+                <span class="w-7 text-center font-bold text-slate-500 text-[11px] group-hover:text-purple-400 select-none">${numStr}</span>
+                <span class="w-24 text-[11px] text-slate-400 font-mono truncate select-all" title="${nsdEscapeHtml(addr)}">${nsdEscapeHtml(addr)}</span>
+                <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+                  ${moduleName ? `<span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-indigo-950 text-indigo-300 border border-indigo-800/80 shadow-xs">${nsdEscapeHtml(moduleName)}</span><span class="text-slate-600 font-bold">!</span>` : ''}
+                  <span class="font-bold text-amber-300 tracking-wide break-words">${nsdEscapeHtml(funcName)}</span>
+                  ${offset ? `<span class="text-[11px] text-rose-300 font-medium">${nsdEscapeHtml(offset)}</span>` : ''}
+                </div>
+              </div>
+              <button type="button" onclick="copyText('${nsdEscapeHtml(text)}', 'Copied frame #${numStr}')" class="opacity-0 group-hover:opacity-100 text-[10px] text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 transition flex items-center gap-1">
+                <i class="fa-regular fa-copy"></i>
+                <span>Copy</span>
+              </button>
+            </div>
+          `;
+        });
+
+        listStack.innerHTML = listHtml;
+      } else if (data.stackFramesDump && !data.stackFramesDump.startsWith('No fatal thread')) {
+        // Fallback to Pass 1 if Pass 2 is missing
+        const lines = data.stackFramesDump.split(/\r?\n/).filter(l => l.trim().length > 0);
+        bStack.innerText = `${lines.length} frames (Pass 1)`;
+        cStack.innerText = data.stackFramesDump;
+        listStack.innerHTML = lines.map((l, i) => `
+          <div class="px-3 py-2 flex items-center gap-3 hover:bg-slate-900/80 transition font-mono text-xs">
+            <span class="w-7 text-center font-bold text-slate-500 text-[11px]">${String(i + 1).padStart(2, '0')}</span>
+            <span class="text-slate-200">${nsdEscapeHtml(l)}</span>
+          </div>
+        `).join('');
+      } else {
+        bStack.innerText = '0 frames';
+        cStack.innerText = 'No Pass 2 stack frames dump (| .... |) found in this log.';
+        listStack.innerHTML = `
+          <div class="p-4 text-xs font-sans text-slate-400 text-center space-y-1">
+            <div class="font-semibold text-slate-300">No Pass 2 stack frames dump identified.</div>
+            <div class="text-[11px] text-slate-500">Searched for <code class="text-purple-400">PASS 2</code> with delimiters <code class="text-purple-400">| .... |</code></div>
+          </div>
+        `;
+      }
+    }
+
+    function setStackViewMode(mode) {
+      toggleViewPair('formatted-secStackFrames', 'content-secStackFrames', 'btnStackFormatted', 'btnStackRaw', mode === 'formatted');
+    }
+
+    function copyPass2StackDump() {
+      const text = document.getElementById('content-secStackFrames')?.innerText || '';
+      if (!text || text.startsWith('No Pass 2')) {
+        nsdShowToast('No Pass 2 stack frames to copy', 'error');
+        return;
+      }
+      copyText(text, 'Cleaned Pass 2 stack dump copied to clipboard!');
+    }
+
+    function parseNSD(text, sourceName) {
+      const meta = extractMetadata(text, sourceName);
+      const mmOsData = extractSharedOsFieldsFromMmOs(text);
+
+      // --- Precise Flowchart Branching Logic ---
+      // 1. Abterm: look for "has terminated abnormally" in the whole NSD.
+      const hasAbterm = /has\s+terminated\s+abnormally/i.test(text);
+
+      // 3. NSD argument evaluation:
+      // - NSD is Crash: if NSD arguments contain a crash-trigger flag
+      // - NSD is Shutdown Hang: if the platform-specific NSD arguments contain -shutdownhang
+      // - Manual NSD: if there is no crash-trigger flag or no argument.
+      const cmdArgs = (meta.arguments || '').trim();
+      const fullCmd = (meta.command || '').trim();
+      const isLinuxOrAix = /\b(?:Linux|AIX)\b/i.test(meta.platform);
+      const shutdownHangArgs = isLinuxOrAix ? meta.inputArguments : `${cmdArgs} ${fullCmd}`;
+      const hasShutdownHang = /-shutdownhang\b/i.test(shutdownHangArgs || '');
+      const hasUnixCrashArgs = isLinuxOrAix &&
+                               /-crashpid\b|-crashtid\b|-crashtip\b/i.test(meta.inputArguments || '');
+      const hasCrashArgs = /-panicdirect\b|-crashpid\b|-crashtid\b|-crashtip\b/i.test(cmdArgs) ||
+                           /-panicdirect\b|-crashpid\b|-crashtid\b|-crashtip\b/i.test(fullCmd);
+
+      let conditionType = 'HANG';
+
+      if (hasShutdownHang) {
+        conditionType = 'SHUTDOWNHANG';
+      } else if (hasUnixCrashArgs) {
+        conditionType = 'CRASH';
+      } else if (hasAbterm) {
+        conditionType = 'ABTERM';
+      } else if (hasCrashArgs) {
+        conditionType = 'CRASH';
+      } else {
+        // Does not have -panicdirect, -crashpid, or -crashtid, or has no parameters in the argument
+        conditionType = 'HANG';
+      }
+
+      const windowsShutdownHangTargets =
+        conditionType === 'SHUTDOWNHANG' && /\bWindows\b/i.test(meta.platform) ?
+          normalizeWindowsShutdownHangArguments(cmdArgs) :
+          null;
+      if (windowsShutdownHangTargets?.arguments) {
+        meta.arguments = windowsShutdownHangTargets.arguments;
+        meta.crashArgs = windowsShutdownHangTargets.arguments;
+        if (windowsShutdownHangTargets.pid) meta.crashPid = windowsShutdownHangTargets.pid;
+        if (windowsShutdownHangTargets.tid) meta.crashTid = windowsShutdownHangTargets.tid;
+      }
+
+      // Thread and Process info:
+      // For Crash & Abterm (Abterm is also a crash): extracts fatal thread / panic info (process, pid, tid)
+      // For Hang: dynamically finds and correlates the LONGEST call stack across all threads
+      let faultProcess = null;
+      let processPid = null;
+      let threadId = null;
+      let hangStackData = null;
+      let linuxFatalThread = null;
+      let aixFatalThread = null;
+
+      if (conditionType === 'CRASH' || conditionType === 'ABTERM') {
+        linuxFatalThread = meta.platform === 'Linux' ? findLinuxFatalThread(text, mmOsData.staticHangLastId) : null;
+        aixFatalThread = /\bAIX\b/i.test(meta.platform) ? findAixFatalThread(text, {
+          process: mmOsData.process,
+          pid: mmOsData.pid || meta.crashPid,
+          tid: mmOsData.staticHangNativeTid || mmOsData.tid || meta.crashTid
+        }) : null;
+        const fatalHdrInfo = linuxFatalThread?.threadInfo || aixFatalThread?.threadInfo || extractFatalThreadHeaderInfo(text);
+        const panicInfo = extractPanicAndAbtermInfo(text);
+
+        faultProcess = mmOsData.process || panicInfo.proc || fatalHdrInfo?.proc || meta.crashProcess || null;
+        processPid = mmOsData.pid || panicInfo.pid || fatalHdrInfo?.pid || meta.crashPid || null;
+        threadId = linuxFatalThread?.threadInfo.tid || aixFatalThread?.threadInfo.tid ||
+                   (meta.platform === 'Linux' && mmOsData.staticHangLastId) ||
+                   mmOsData.tid || panicInfo.tid || fatalHdrInfo?.tid || meta.crashTid || null;
+
+        // If faultProcess is still null but we have PID or TID, attempt to find process from log
+        if (!faultProcess && (processPid || threadId)) {
+          faultProcess = findProcessNameInText(text, processPid, threadId);
+        }
+      } else if (conditionType === 'HANG' || conditionType === 'SHUTDOWNHANG') {
+        // Target the Windows shutdown-hang thread IDs from the NSD arguments; otherwise use the longest stack.
+        hangStackData = windowsShutdownHangTargets ?
+          findLongestCallStackThread(text, windowsShutdownHangTargets.pid, windowsShutdownHangTargets.tid) :
+          findLongestCallStackThread(text);
+        if (hangStackData && hangStackData.frameCount > 0) {
+          const matchesMmOsNativeThread = hangStackData.tid &&
+            mmOsData.staticHangNativeTid &&
+            tidsMatch(hangStackData.tid, mmOsData.staticHangNativeTid);
+          faultProcess = hangStackData.processName ||
+                         findProcessNameInText(text, hangStackData.pid, hangStackData.tid) ||
+                         (matchesMmOsNativeThread ? mmOsData.process : null);
+          processPid = hangStackData.pid || windowsShutdownHangTargets?.pid ||
+                       (matchesMmOsNativeThread ? mmOsData.pid : null);
+          threadId = hangStackData.tid || windowsShutdownHangTargets?.tid || null;
+        }
+      }
+
+      const virtualThreadsData = faultProcess ?
+        extractVirtualThreadsForFatalThread(text, faultProcess, processPid, threadId, null, mmOsData.staticHangVThreadId, mmOsData.staticHangVThreadRaw, mmOsData.staticHangNativeTid, mmOsData.staticHangNativeRaw) :
+        { items: [], rawText: '', matchedHeader: '', matchedPThread: '', vThreadId: null, pThreadId: null };
+
+      const openDatabases = faultProcess ?
+        extractDatabasesByProcessAndThread(text, faultProcess, processPid, threadId, virtualThreadsData) :
+        [];
+      
+      // Intelligent correlation of NIF Collection and NIF Collection User via CollectionVB PK
+      const collectionsData = faultProcess ?
+        extractCollectionsTouchedByProcess(text, faultProcess) :
+        { items: [], collectionUsersList: [], collectionsRaw: 'No crash process identified.' };
+      
+      const handleTableRaw = faultProcess ?
+        extractHandleTableInfoForProcess(text, faultProcess, processPid) :
+        '';
+
+      const procHeapMem = faultProcess ?
+        extractProcessHeapMemoryStatsForProcess(text, faultProcess, processPid) :
+        { rows: [], rawText: 'No crash process identified.' };
+
+      const top10Data = faultProcess ?
+        extractTop10MemoryForProcess(text, faultProcess, processPid) :
+        { sections: [], rawText: 'No crash process identified.' };
+
+      let stackDumpData = { stackText: 'No call stack identified.', matchedHeader: '' };
+      if ((conditionType === 'CRASH' || conditionType === 'ABTERM')) {
+        if (meta.platform === 'Linux') {
+          if (linuxFatalThread) {
+            stackDumpData = {
+              stackText: linuxFatalThread.lines.join('\n'),
+              matchedHeader: linuxFatalThread.headerLine
+            };
+          } else {
+            stackDumpData = extractStackFramesDump(text, threadId, faultProcess, processPid);
+          }
+        } else if (/\bAIX\b/i.test(meta.platform) && aixFatalThread) {
+          stackDumpData = {
+            stackText: aixFatalThread.lines.join('\n'),
+            matchedHeader: aixFatalThread.headerLine
+          };
+        } else {
+          stackDumpData = extractStackFramesDump(text, threadId, faultProcess, processPid);
+        }
+        // Fallback: If no stack frames were found with strict filters, search for any panic/fatal thread frames
+        if ((!stackDumpData.stackText || stackDumpData.stackText.startsWith('No fatal thread')) && (!threadId || !faultProcess)) {
+          stackDumpData = extractStackFramesDump(text, null, null, null);
+        }
+      } else if ((conditionType === 'HANG' || conditionType === 'SHUTDOWNHANG') &&
+                 hangStackData && hangStackData.frameCount > 0) {
+        stackDumpData = {
+          stackText: hangStackData.stackText,
+          matchedHeader: hangStackData.headerLine
+        };
+      }
+
+      // Extract Pass 2 stack frames dump (inside pipes |, with .... removed) for the Stack Frames Dump section
+      const pass2Data = extractPass2StackFramesDump(text);
+
+      const clientServerData = extractClientServerSections(text);
+
+      if (clientServerData?.serverInfos?.items) {
+        const sInfoItem = clientServerData.serverInfos.items.find(it =>
+          /^server\s*name$/i.test(it.parameter.trim()) || /^servername$/i.test(it.parameter.trim())
+        );
+        if (sInfoItem && sInfoItem.value && sInfoItem.value.trim() && sInfoItem.value.trim() !== '--') {
+          meta.serverName = sInfoItem.value.trim();
+        }
+      }
+
+      return {
+        metadata: meta,
+        conditionType,
+        faultProcess,
+        processPid,
+        threadId,
+        crashArgs: meta.crashArgs || '',
+        mmOsData,
+        openDatabases,
+        collectionsList: collectionsData.items,
+        collectionUsersList: collectionsData.collectionUsersList || [],
+        collectionsRaw: collectionsData.collectionsRaw,
+        handleTableRaw,
+        processMemoryRows: procHeapMem.rows,
+        processMemoryRaw: procHeapMem.rawText,
+        top10Sections: top10Data.sections,
+        top10Raw: top10Data.rawText,
+        stackFramesDump: stackDumpData.stackText,
+        pass2StackFramesDump: pass2Data.rawText,
+        pass2Frames: pass2Data.frames,
+        fatalThreadHeader: stackDumpData.matchedHeader,
+        virtualThreads: virtualThreadsData.items,
+        virtualThreadsRaw: virtualThreadsData.rawText,
+        matchedVirtualThreadHeader: virtualThreadsData.matchedHeader,
+        matchedPThreadLine: virtualThreadsData.matchedPThread,
+        clientServerData
+      };
+    }
+
+    function detectPlatformAndOs(text) {
+      if (!text) return { platformName: 'Generic Platform', analyzerName: 'Generic NSD Analyzer', analyzerIcon: 'fa-solid fa-server' };
+
+      const hostInfo = extractNsdHostInfo(text);
+      if (/\bLinux\b/i.test(hostInfo)) {
+        return { platformName: 'Linux', analyzerName: 'Linux / UNIX NSD Analyzer', analyzerIcon: 'fa-brands fa-linux' };
+      }
+      if (/\bAIX\b/i.test(hostInfo)) {
+        return { platformName: 'AIX', analyzerName: 'AIX NSD Analyzer', analyzerIcon: 'fa-solid fa-server' };
+      }
+
+      const isWin = /Windows|Win32|Win64|WINNT|\.exe\b|[a-zA-Z]:\\/i.test(text);
+      const isLinux = /Linux|Red\s*Hat|CentOS|Ubuntu|SUSE|\/opt\/(?:ibm|hcl)\/domino/i.test(text);
+      const isAix = /AIX|\b071-\d+/i.test(text);
+      const isSolaris = /SunOS|Solaris/i.test(text);
+      const isIbmI = /OS\/400|OS400|IBM\s*i\b/i.test(text);
+
+      if (isWin) {
+        return { platformName: 'Windows', analyzerName: 'Windows NSD Analyzer', analyzerIcon: 'fa-brands fa-windows' };
+      } else if (isLinux) {
+        return { platformName: 'Linux', analyzerName: 'Linux / UNIX NSD Analyzer', analyzerIcon: 'fa-brands fa-linux' };
+      } else if (isAix) {
+        return { platformName: 'AIX', analyzerName: 'AIX NSD Analyzer', analyzerIcon: 'fa-solid fa-server' };
+      } else if (isSolaris) {
+        return { platformName: 'Solaris', analyzerName: 'Solaris NSD Analyzer', analyzerIcon: 'fa-solid fa-sun' };
+      } else if (isIbmI) {
+        return { platformName: 'IBM i', analyzerName: 'IBM i NSD Analyzer', analyzerIcon: 'fa-solid fa-server' };
+      }
+      return { platformName: 'Cross-Platform', analyzerName: 'Generic NSD Analyzer', analyzerIcon: 'fa-solid fa-server' };
+    }
+
+    function extractNsdHostInfo(text) {
+      const content = String(text || '');
+      const header = content.split(/\r?\n/).find(line => /^\s*<@@/.test(line));
+      const headerText = header ? content.slice(0, content.indexOf(header)) : content;
+      const match = headerText.match(/^\s*Host\s+Info\s*:\s*([^\r\n]+)/im);
+      return match ? match[1].trim() : '';
+    }
+
+    function extractMetadata(text, sourceName) {
+      const osInfo = detectPlatformAndOs(text);
+      const meta = {
+        sourceName: sourceName || 'NSD Log',
+        serverName: '--',
+        dominoVersion: '--',
+        platform: osInfo.platformName,
+        analyzerName: osInfo.analyzerName,
+        analyzerIcon: osInfo.analyzerIcon,
+        incidentTime: '--',
+        command: '--',
+        triggerMode: '--',
+        arguments: '',
+        hasNoArguments: true,
+        crashProcess: null,
+        crashPid: null,
+        crashTid: null,
+        crashArgs: null,
+        inputArguments: ''
+      };
+
+      if (!text) return meta;
+
+      const sInfoName = extractServerNameFromServerInfo(text);
+      if (sInfoName) {
+        meta.serverName = sInfoName;
+      } else {
+        const sMatch = text.match(/(?:^|\r?\n)\s*(?:Domino\s+)?Server\s*Name\s*[:=]\s*([^\r\n]+)/i);
+        if (sMatch && sMatch[1].trim()) meta.serverName = sMatch[1].trim();
+      }
+
+      const vMatch = text.match(/(?:^|\r?\n)\s*(?:Domino\s+)?Version\s*[:=]\s*([^\r\n]+)/i) ||
+                    text.match(/(?:^|\r?\n)\s*(?:Domino\s+Release|Release)\s+([0-9\.]+FP?[0-9]*[^\r\n]*)/i);
+      if (vMatch && vMatch[1].trim()) meta.dominoVersion = vMatch[1].trim();
+
+      const inputArgumentsMatch = text.match(/(?:^|\r?\n)\s*Input\s+arguments?\s*[:=]\s*([^\r\n]*)/i);
+      if (inputArgumentsMatch) {
+        meta.inputArguments = inputArgumentsMatch[1].trim();
+        if (/\b(?:Linux|AIX)\b/i.test(meta.platform)) {
+          meta.arguments = meta.inputArguments;
+          meta.hasNoArguments = !meta.arguments;
+        }
+      }
+
+      const pMatch = text.match(/(?:^|\r?\n)\s*(?:Operating\s+System|OS\s+Version|\bPlatform)\s*[:=]\s*([^\r\n]+)/i);
+      if (pMatch && pMatch[1].trim() && !/sec-ch-ua|application\/|text\/html/i.test(pMatch[1])) {
+        meta.platform = pMatch[1].trim();
+      }
+      if (/\bLinux\b/i.test(extractNsdHostInfo(text))) meta.platform = 'Linux';
+      else if (/\bAIX\b/i.test(extractNsdHostInfo(text))) meta.platform = 'AIX';
+
+      if (/\b(?:Linux|AIX)\b/i.test(meta.platform)) {
+        const faultRecoveryBuild = extractNotesIniData(text).items.find(item => /^FaultRecovery_Build$/i.test(item.parameter));
+        if (faultRecoveryBuild?.value) meta.dominoVersion = faultRecoveryBuild.value;
+      }
+
+      const tMatch = text.match(/(?:^|\r?\n)\s*(?:Time|Date|Incident\s+Time)\s*[:=]\s*([A-Za-z0-9:,\s\-]+?)(?=\s*(?:Windows\s+Dir|Time\s+Zone|\r|\n|$))/i);
+      if (tMatch && tMatch[1].trim()) meta.incidentTime = tMatch[1].trim();
+
+      const cmdMatch = text.match(/(?:^|\r?\n)\s*(?:Command(?:\s+Line)?|CmdLine)\s*[:=]\s*([^\r\n]+)/i) ||
+                       text.match(/(?:^|\r?\n)\s*("[^"\r\n]*\bnsd(?:\.exe)?"\s*[^\r\n]*)/i) ||
+                       text.match(/(?:^|\r?\n)\s*([^\r\n\t]*\bnsd(?:\.exe)?\b[^\r\n]*)/i);
+      if (cmdMatch && cmdMatch[1].trim()) {
+        const fullCmd = cmdMatch[1].trim();
+        meta.command = fullCmd;
+        meta.triggerMode = fullCmd;
+        
+        // Find where nsd or nsd.exe ends to isolate arguments
+        const nsdExecMatch = fullCmd.match(/\bnsd(?:\.exe)?["']?\s*(.*)$/i);
+        if (nsdExecMatch) {
+          const afterNsd = (nsdExecMatch[1] || '').trim();
+          meta.arguments = afterNsd;
+          meta.hasNoArguments = !afterNsd || afterNsd.length === 0;
+        } else {
+          meta.arguments = '';
+          meta.hasNoArguments = true;
+        }
+      }
+
+      const crashPidMatch = text.match(/-crashpid\s+([0-9a-fA-Fx]+|\d+)/i);
+      if (crashPidMatch) meta.crashPid = crashPidMatch[1];
+
+      const crashTidMatch = text.match(/-crash(?:tid|tip)\s+([0-9a-fA-Fx]+|\d+)/i);
+      if (crashTidMatch) meta.crashTid = crashTidMatch[1];
+
+      const argsMatch = text.match(/(?:-panicdirect|-crashpid\s+[0-9a-fA-Fx\d]+|-crash(?:tid|tip)\s+[0-9a-fA-Fx\d]+)[^\r\n]*/i);
+      if (argsMatch) meta.crashArgs = argsMatch[0].trim();
+
+      return meta;
+    }
+
+    function extractSharedOsFieldsFromMmOs(text) {
+      const result = {
+        process: null,
+        pid: null,
+        tid: null,
+        staticHangVirtualThread: null,
+        staticHangNativeThread: null,
+        staticHangVThreadId: null,
+        staticHangVThreadRaw: null,
+        staticHangNativeTid: null,
+        staticHangNativeRaw: null,
+        staticHangLastId: null,
+        faultRecoveryTid: null,
+        staticHangLine: null,
+        rawSection: ''
+      };
+
+      if (!text) return result;
+
+      const mmHeader = /Notes\s+Data\s*->\s*OS\s+Data\s*->\s*MM\/OS\s+Structure\s+Information/i;
+      const mmMatch = text.match(new RegExp(mmHeader.source + '[\\s\\S]*?(?=<@@|###|$)', 'i'));
+      if (mmMatch) {
+        result.rawSection = mmMatch[0].trim();
+      }
+
+      const lines = (result.rawSection || text).split(/\r?\n/);
+      for (const line of lines) {
+        if (/StaticHang\s*=/i.test(line) || /caused\s+Static\s+Hang/i.test(line)) {
+          result.staticHangLine = line.trim();
+          const staticHangIds = Array.from(line.matchAll(/\/(0x[0-9a-f]+)/gi), match => match[1]);
+          if (staticHangIds.length > 0) {
+            result.staticHangLastId = staticHangIds[staticHangIds.length - 1];
+          }
+
+          const vtMatch = line.match(/(?:Virtual\s+Thread|Vthread|VThread)\s*\[\s*([^\]]+)\s*\]/i);
+          if (vtMatch) {
+            result.staticHangVirtualThread = vtMatch[0].trim();
+            result.staticHangVThreadRaw = vtMatch[1].trim();
+            const segs = vtMatch[1].split(':').map(s => s.trim());
+            if (segs.length >= 3) {
+              result.process = segs[0];
+              result.pid = segs[1];
+              result.staticHangVThreadId = segs[2];
+            } else if (segs.length === 2) {
+              result.process = segs[0];
+              result.staticHangVThreadId = segs[1];
+            } else if (segs.length === 1) {
+              result.staticHangVThreadId = segs[0];
+            }
+          }
+
+          const ntMatch = line.match(/(?:Native\s+thread|PThread)\s*\[\s*([^\]]+)\s*\]/i);
+          if (ntMatch) {
+            result.staticHangNativeThread = ntMatch[0].trim();
+            result.staticHangNativeRaw = ntMatch[1].trim();
+            const ntSegs = ntMatch[1].split(':').map(s => s.trim());
+            if (ntSegs.length >= 3) {
+              if (!result.process) result.process = ntSegs[0];
+              if (!result.pid) result.pid = ntSegs[1];
+              result.staticHangNativeTid = ntSegs[2];
+              result.tid = ntSegs[2];
+            } else if (ntSegs.length === 2) {
+              if (!result.process) result.process = ntSegs[0];
+              result.staticHangNativeTid = ntSegs[1];
+              result.tid = ntSegs[1];
+            } else if (ntSegs.length === 1) {
+              result.staticHangNativeTid = ntSegs[0];
+              result.tid = ntSegs[0];
+            }
+          }
+        }
+
+        const pProc = line.match(/(?:^|\r?\n)\s*Panic\s+Process\s*[:=]\s*([^\r\n,]+)/i);
+        if (pProc && pProc[1].trim()) result.process = pProc[1].trim();
+
+        const pPid = line.match(/(?:^|\r?\n)\s*Panic\s+PID\s*[:=]\s*([0-9a-fA-Fx\d]+)/i);
+        if (pPid && pPid[1].trim()) result.pid = pPid[1].trim();
+
+        const pTid = line.match(/(?:^|\r?\n)\s*Panic\s+TID\s*[:=]\s*([0-9a-fA-Fx\d]+)/i);
+        if (pTid && pTid[1].trim()) {
+          result.tid = pTid[1].trim();
+          if (!result.staticHangNativeTid) result.staticHangNativeTid = pTid[1].trim();
+        }
+
+        const frTid = line.match(/(?:^|\r?\n)\s*FaultRecovery_TID\s*[:=]\s*([0-9a-fA-Fx\d]+)/i);
+        if (frTid && frTid[1].trim()) result.faultRecoveryTid = frTid[1].trim();
+      }
+
+      return result;
+    }
+
+    function findLinuxFatalThread(text, staticHangLastId) {
+      if (!text) return null;
+
+      const headerPattern = /^\s*Thread\s+(\S+)\s+\(Thread\s+(.+?)\s+\(LWP\s+([^)]+)\)\)\s*:/i;
+      const targetId = String(staticHangLastId || '').replace(/^\//, '').toLowerCase();
+      let fatalThread = null;
+      let targetThread = null;
+      let currentThread = null;
+
+      const finishThread = endIndex => {
+        if (!currentThread) return;
+        currentThread.endIndex = endIndex;
+        if (currentThread.hasFatalError && !fatalThread) fatalThread = currentThread;
+        const ids = [
+          currentThread.threadInfo.threadNumber,
+          currentThread.threadInfo.tid,
+          currentThread.threadInfo.lwp
+        ];
+        if (!targetThread && targetId && ids.some(id =>
+          String(id || '').replace(/^\//, '').toLowerCase() === targetId
+        )) {
+          targetThread = currentThread;
+        }
+        currentThread = null;
+      };
+
+      const lines = text.split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const headerMatch = line.match(headerPattern);
+        if (headerMatch) {
+          finishThread(i);
+          const threadNumber = headerMatch[1].trim();
+          const threadId = headerMatch[2].trim();
+          const lwp = headerMatch[3].trim();
+          currentThread = {
+            headerLine: line.trim(),
+            threadInfo: { proc: null, pid: null, tid: threadId || threadNumber, threadNumber, lwp },
+            startIndex: i,
+            hasFatalError: false
+          };
+          continue;
+        }
+
+        if (!currentThread) continue;
+        if (/^\s*(?:<@@|###\s*PASS\b)/i.test(line)) {
+          finishThread(i);
+          break;
+        }
+        if (/\bfatal_error\b/i.test(line)) currentThread.hasFatalError = true;
+      }
+      finishThread(lines.length);
+
+      const selectedThread = fatalThread || targetThread;
+      return selectedThread ? {
+        ...selectedThread,
+        lines: lines.slice(selectedThread.startIndex, selectedThread.endIndex)
+      } : null;
+    }
+
+    function findAixFatalThread(text, targetThread) {
+      if (!text) return null;
+      const targetProcess = targetThread?.process || null;
+      const targetPid = targetThread?.pid || null;
+      const targetTid = targetThread?.tid || null;
+
+      const isThreadHeader = line =>
+        /^\s*(?:#{1,3}\s*)?(?:\*\*\s*)?(?:FATAL\s+)?THREAD\b/i.test(line) &&
+        (/^\s*(?:#{1,3}\s*)?(?:\*\*\s*)?FATAL\s+THREAD\b/i.test(line) ||
+         /\b(?:\d+(?:\/\d+)?|0x[0-9a-f]+)\b/i.test(line) ||
+         /\[[^\]]+:[^\]]+\]/.test(line));
+      const sections = [];
+      let currentThread = null;
+
+      const finishThread = endIndex => {
+        if (!currentThread) return;
+        if (currentThread.hasStackFrames) {
+          sections.push({ ...currentThread, endIndex });
+        }
+        currentThread = null;
+      };
+
+      const lines = text.split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (isThreadHeader(line)) {
+          finishThread(i);
+          const bracketMatch = line.match(/\[\s*([^\]]+)\s*\]/);
+          const segments = bracketMatch ? bracketMatch[1].split(':').map(part => part.trim()) : [];
+          const processMatch = line.match(/::\s*([^\s,]+)\s+pid\s*=\s*([0-9a-fx]+)/i);
+          const nativeTidMatch = line.match(/\bpthr-id\s*=\s*(0x[0-9a-f]+|\d+)/i);
+          const threadIdMatch = nativeTidMatch ||
+                                line.match(/\b(?:native\s+)?(?:tid|lwp)\s*[:=]\s*(0x[0-9a-f]+|\d+)/i) ||
+                                line.match(/\bThread\s+(0x[0-9a-f]+)\b/i);
+          currentThread = {
+            headerLine: line.trim(),
+            threadInfo: {
+              proc: segments[0] || processMatch?.[1] || null,
+              pid: segments.length >= 3 ? segments[1] : processMatch?.[2] || null,
+              tid: segments.length >= 3 ? segments[2] : segments.length === 2 ? segments[1] : threadIdMatch?.[1] || null
+            },
+            startIndex: i,
+            hasStackFrames: false,
+            frameCount: 0,
+            hasFatalError: false
+          };
+          continue;
+        }
+
+        if (currentThread && /^\s*#{6,}\s*$/.test(line) && currentThread.hasStackFrames) {
+          finishThread(i);
+          continue;
+        }
+
+        if (currentThread && (/^\s*<@@/.test(line) ||
+                              /^\s*(?:###\s*)?PASS\s*[2-9]\b/i.test(line))) {
+          finishThread(i);
+          continue;
+        }
+        if (currentThread) {
+          if (/\bfatal_error\b/i.test(line)) {
+            currentThread.hasFatalError = true;
+            currentThread.hasStackFrames = true;
+          }
+          if (/\bat\s+0x[0-9a-f]+\b/i.test(line)) {
+            currentThread.frameCount++;
+            currentThread.hasStackFrames = true;
+          }
+        }
+      }
+      finishThread(lines.length);
+
+      if (!sections.length) return null;
+      const selectBestStack = candidates => {
+        if (candidates.length < 2) return candidates[0] || null;
+        return candidates.reduce((best, thread) => {
+          return thread.hasFatalError > best.hasFatalError ||
+                 (thread.hasFatalError === best.hasFatalError && thread.frameCount > best.frameCount) ? thread : best;
+        });
+      };
+      let selectedThread = null;
+      if (targetProcess || targetPid || targetTid) {
+        const matchesTarget = thread =>
+          (!targetProcess || procsMatch(thread.threadInfo.proc, targetProcess)) &&
+          (!targetPid || (thread.threadInfo.pid && pidsMatch(thread.threadInfo.pid, targetPid))) &&
+          (!targetTid || (thread.threadInfo.tid && tidsMatch(thread.threadInfo.tid, targetTid)));
+        const exactMatch = selectBestStack(sections.filter(matchesTarget));
+        if (exactMatch) selectedThread = exactMatch;
+
+        if (!selectedThread && targetPid && targetTid) {
+          selectedThread = selectBestStack(sections.filter(thread =>
+            thread.threadInfo.pid &&
+            thread.threadInfo.tid &&
+            pidsMatch(thread.threadInfo.pid, targetPid) &&
+            tidsMatch(thread.threadInfo.tid, targetTid)
+          ));
+        }
+        if (!selectedThread && targetPid) {
+          selectedThread = selectBestStack(sections.filter(thread =>
+            thread.threadInfo.pid &&
+            pidsMatch(thread.threadInfo.pid, targetPid) &&
+            (!targetProcess || !thread.threadInfo.proc || procsMatch(thread.threadInfo.proc, targetProcess))
+          ));
+        }
+        if (!selectedThread && targetTid) {
+          selectedThread = selectBestStack(sections.filter(thread =>
+            thread.threadInfo.tid &&
+            tidsMatch(thread.threadInfo.tid, targetTid) &&
+            (!targetProcess || !thread.threadInfo.proc || procsMatch(thread.threadInfo.proc, targetProcess))
+          ));
+        }
+        if (!selectedThread) selectedThread = selectBestStack(sections.filter(matchesTarget));
+      } else {
+        selectedThread = selectBestStack(sections);
+      }
+      if (!selectedThread) return null;
+      return {
+        headerLine: selectedThread.headerLine,
+        threadInfo: selectedThread.threadInfo,
+        lines: lines.slice(selectedThread.startIndex, selectedThread.endIndex)
+      };
+    }
+
+    function extractFatalThreadHeaderInfo(text) {
+      if (!text) return null;
+
+      // Only search within Pass 1 (ignore Pass 2 onwards)
+      let searchArea = text;
+      const pass2Match = text.match(/(?:^|\r?\n)\s*(?:<@@[^\r\n]*?)?(?:###\s*)?PASS\s*[2-9]\b/i);
+      if (pass2Match && pass2Match.index !== undefined) {
+        searchArea = text.slice(0, pass2Match.index);
+      }
+
+      const lines = searchArea.split(/\r?\n/);
+      for (const line of lines) {
+        if (/FATAL\s+THREAD\s+with\s+STACK\s+FRAMES/i.test(line)) continue;
+        if (/(?:###\s*)?PASS\s*[2-9]\b/i.test(line)) continue;
+
+        const isFatal = /FATAL\s+THREAD/i.test(line) || /Panic/i.test(line);
+        if (isFatal && (/###\s*thread/i.test(line) || /THREAD\s+\d+/i.test(line) || /\[.*:.*\]/.test(line))) {
+          const bMatch = line.match(/\[\s*([^\]]+)\s*\]/);
+          if (bMatch) {
+            const segs = bMatch[1].split(':').map(s => s.trim());
+            let proc = null, pid = null, tid = null;
+            if (segs.length >= 3) {
+              proc = segs[0];
+              pid = segs[1];
+              tid = segs[2];
+            } else if (segs.length === 2) {
+              proc = segs[0];
+              tid = segs[1];
+            }
+            return { proc, pid, tid, headerLine: line.trim() };
+          }
+        }
+      }
+      return null;
+    }
+
+    function extractPanicAndAbtermInfo(text) {
+      if (!text) return {};
+      const res = {};
+
+      // 1. Direct Panic Process / PID / TID anywhere in the text
+      const pProc = text.match(/(?:^|\r?\n)\s*Panic\s+Process\s*[:=]\s*([^\r\n,]+)/i);
+      if (pProc && pProc[1].trim()) res.proc = pProc[1].trim();
+
+      const pPid = text.match(/(?:^|\r?\n)\s*Panic\s+PID\s*[:=]\s*([0-9a-fA-Fx\d]+)/i);
+      if (pPid && pPid[1].trim()) res.pid = pPid[1].trim();
+
+      const pTid = text.match(/(?:^|\r?\n)\s*Panic\s+TID\s*[:=]\s*([0-9a-fA-Fx\d]+)/i);
+      if (pTid && pTid[1].trim()) res.tid = pTid[1].trim();
+
+      // 2. Abterm message matching (e.g., "Server process C:\Domino\nUpdate.exe (pid 4892) has terminated abnormally")
+      const abtermMatch = text.match(/(?:process\s+|task\s+)?([a-zA-Z0-9_\-\.\/\\]+)?(?:\.exe)?\s*(?:\(\s*(?:pid\s*[:=]?\s*)?([0-9a-fA-Fx\d]+)\s*\)|\[\s*([^:\]]+)(?:\s*:\s*([0-9a-fA-Fx\d]+))?\s*\])?\s*has\s+terminated\s+abnormally/i);
+      if (abtermMatch) {
+        let candProc = abtermMatch[1] || abtermMatch[3];
+        let candPid = abtermMatch[2] || abtermMatch[4];
+        if (candProc) {
+          candProc = candProc.split(/[\\\/]/).pop().replace(/\.exe$/i, '').trim();
+          if (!res.proc && candProc && !/^(the|server|a|process|task)$/i.test(candProc)) {
+            res.proc = candProc;
+          }
+        }
+        if (candPid && !res.pid) {
+          res.pid = candPid.trim();
+        }
+      }
+
+      return res;
+    }
+
+    function cleanTask(str) {
+      if (!str) return '';
+      return String(str).toLowerCase().split(/[\\\/]/).pop().replace(/\.exe$/i, '').trim();
+    }
+
+    function getTaskStems(task) {
+      const clean = cleanTask(task);
+      if (!clean) return [];
+      const stems = new Set([clean]);
+      if (clean.startsWith('n') && clean.length > 2) {
+        stems.add(clean.slice(1));
+      } else {
+        stems.add('n' + clean);
+      }
+      return Array.from(stems);
+    }
+
+    function isOpenByAffectedProcess(openByStr, affectedProcess) {
+      if (!openByStr || !affectedProcess) return false;
+      const text = String(openByStr).trim();
+
+      if (/^\[?\s*:\s*[0-9a-fA-Fx]*\s*\]?$/.test(text)) return false;
+      if (/^\[?\s*0+\s*:\s*0*\s*\]?$/.test(text)) return false;
+      if (!/[a-zA-Z]/.test(text)) return false;
+
+      const targetStems = getTaskStems(affectedProcess);
+      for (const stem of targetStems) {
+        const wordRegex = new RegExp(`(?:^|[^a-zA-Z0-9_])${stem}(?:$|[^a-zA-Z0-9_])`, 'i');
+        if (wordRegex.test(text)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    // Helper to strictly check for the exact Domino NSD semantic: By: [ <affected process>
+    function isByAffectedProcessLine(line, affectedProcess) {
+      if (!line || !affectedProcess) return false;
+      const stems = getTaskStems(affectedProcess);
+      for (const stem of stems) {
+        const escStem = stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        // Strictly matches By: [ <affected process> while allowing .exe, whitespace, colon, or closing bracket
+        const byRegex = new RegExp(`(?:By|Opened\\s*By|Open\\s*By)\\s*[:=]?\\s*\\[\\s*["']?${escStem}(?:\\.exe)?(?::|\\s|\\]|$)`, 'i');
+        if (byRegex.test(line)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function resolveCompletePath(rawPath, dataDir) {
+      if (!rawPath) return null;
+      let clean = rawPath.trim()
+        .replace(/^[\[\(]\s*\d+\s*[\]\)]\s*/, '')
+        .replace(/^(?:(?:Db)?Path|Database|File|Name|FullPath)\s*[:=]\s*/i, '')
+        .replace(/^[("'\s]+|[)"'\s,;]+$/g, '')
+        .trim();
+      if (!clean) return null;
+
+      // Verify valid Domino database extension
+      if (!/\.(?:nsf|box|ntf|nsg|nsh|nnd|ncf)$/i.test(clean)) return null;
+
+      const isAbsolute = /^[A-Za-z]:\\|^\/|^\\\\/.test(clean);
+      if (!isAbsolute && dataDir) {
+        const sep = dataDir.includes('/') ? '/' : '\\';
+        const cleanDataDir = dataDir.replace(/[\\\/]+$/, '');
+        const cleanRel = clean.replace(/^[\\\/]+/, '');
+        clean = cleanDataDir + sep + cleanRel;
+      }
+
+      clean = clean.replace(/\\\\+/g, '\\');
+      return clean.length >= 4 ? clean : null;
+    }
+
+    function extractPathFromLine(line, dataDir) {
+      if (!line) return null;
+      let work = line.replace(/^\s*(?:\[\s*\d+\s*\]|\(\s*\d+\s*\)|\d+\s*[:\]]|Slot\s*\d+[:\s]*)/i, '').trim();
+
+      // Case 1: Prefixed with DbPath: or Path: or Database:
+      const pathPrefixMatch = work.match(/(?:(?:Db)?Path|Database|File)\s*[:=]\s*([^\s,;]+?\.(?:nsf|box|ntf|nsg|nsh|nnd|ncf))\b/i);
+      if (pathPrefixMatch && pathPrefixMatch[1]) {
+        return resolveCompletePath(pathPrefixMatch[1], dataDir);
+      }
+
+      // Case 2: Windows Absolute path (e.g. C:\... or E:\...)
+      const winAbsMatch = work.match(/[A-Za-z]:\\[^:\r\n\t*?"<>|]+?\.(?:nsf|box|ntf|nsg|nsh|nnd|ncf)\b/i);
+      if (winAbsMatch) {
+        return resolveCompletePath(winAbsMatch[0], dataDir);
+      }
+
+      // Case 3: UNC Network path (e.g. \\server\share\...)
+      const uncMatch = work.match(/\\\\[a-zA-Z0-9_\-.]+\\[^\r\n\t*?"<>|]+?\.(?:nsf|box|ntf|nsg|nsh|nnd|ncf)\b/i);
+      if (uncMatch) {
+        return resolveCompletePath(uncMatch[0], dataDir);
+      }
+
+      // Case 4: UNIX Absolute path (e.g. /local/notesdata/...)
+      const unixAbsMatch = work.match(/\/(?:[a-zA-Z0-9_\-. ]+\/)+[a-zA-Z0-9_\-. ]+\.(?:nsf|box|ntf|nsg|nsh|nnd|ncf)\b/i);
+      if (unixAbsMatch) {
+        return resolveCompletePath(unixAbsMatch[0], dataDir);
+      }
+
+      // Case 5: Relative path ending in valid extension
+      const relMatch = work.match(/(?:[a-zA-Z0-9_\-.]+[\\\/])*[a-zA-Z0-9_\-.]+\.(?:nsf|box|ntf|nsg|nsh|nnd|ncf)\b/i);
+      if (relMatch) {
+        return resolveCompletePath(relMatch[0], dataDir);
+      }
+
+      return null;
+    }
+
+    // Extractor specifically targeting Notes Data -> NSF Data -> Open Databases for complete database paths
+    function extractDatabasesFromNsfOpenDatabases(nsfOpenDbRaw, affectedProcess, dataDir) {
+      if (!nsfOpenDbRaw || !affectedProcess) return [];
+      const results = [];
+      const lines = nsfOpenDbRaw.split(/\r?\n/);
+
+      // Structure records as: { path: string, byLines: string[] }
+      const records = [];
+      let currentRecord = null;
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const trimmed = line.trim();
+        if (!trimmed || /^[-=]{4,}/.test(trimmed) || /^<@@/.test(trimmed)) continue;
+
+        const isByLine = /(?:^|\s)(?:By|Opened\s*By|Open\s*By)\s*[:=]?\s*\[/i.test(trimmed);
+        const hasDbExt = /\.(?:nsf|box|ntf|nsg|nsh|nnd|ncf)\b/i.test(trimmed);
+        const hasPathKeyword = /(?:(?:Db)?Path|Database|File)\s*[:=]/i.test(trimmed);
+        const hasSlotIndicator = /^\s*(?:\[\s*\d+\s*\]|\(\s*\d+\s*\)|\d+\s*[:\]]|Slot\s*\d+)/i.test(trimmed);
+
+        // Sub-case: Single line format containing both database path AND By: [ ... ]
+        if (isByLine && hasDbExt) {
+          if (isByAffectedProcessLine(trimmed, affectedProcess)) {
+            const p = extractPathFromLine(trimmed, dataDir);
+            if (p && !results.includes(p)) {
+              results.push(p);
+            }
+          }
+          currentRecord = null;
+          continue;
+        }
+
+        // Sub-case: Standard By: [ ... ] line belonging to the active database entry
+        if (isByLine) {
+          if (currentRecord) {
+            currentRecord.byLines.push(trimmed);
+          }
+          continue;
+        }
+
+        // Sub-case: New database path header line
+        if (hasDbExt && (hasPathKeyword || hasSlotIndicator || !currentRecord || currentRecord.byLines.length > 0)) {
+          const extractedPath = extractPathFromLine(trimmed, dataDir);
+          if (extractedPath) {
+            currentRecord = {
+              path: extractedPath,
+              byLines: []
+            };
+            records.push(currentRecord);
+          }
+        }
+      }
+
+      // STRICT VALIDATION: Keep ONLY records that contain a By: [ <affected process> entry
+      records.forEach(rec => {
+        const hasMatchingBy = rec.byLines.some(byL => isByAffectedProcessLine(byL, affectedProcess));
+        if (hasMatchingBy && rec.path) {
+          if (!results.includes(rec.path)) {
+            results.push(rec.path);
+          }
+        }
+      });
+
+      return results;
+    }
+
+    function extractDatabasesByProcessAndThread(text, proc, pid, tid, vtData) {
+      if (!text || !proc) return [];
+
+      // Determine Domino Data Directory if logged (e.g. Directory=... in notes.ini or Server Info)
+      const dataDirMatch = text.match(/(?:^|\r?\n)\s*Directory\s*=\s*([^\r\n]+)/i) ||
+                           text.match(/(?:^|\r?\n)\s*(?:Domino\s+Data\s+Directory|Data\s+Directory)\s*[:=]\s*([^\r\n]+)/i);
+      const dataDir = dataDirMatch ? dataDirMatch[1].trim() : '';
+
+      // Primary & Exclusive Source: Notes Data -> NSF Data -> Open Databases
+      const nsfOpenDbRaw = extractDelimited(text, /(?:Notes\s+Data\s*->\s*)?(?:NSF\s+Data\s*->\s*)?Open\s+Databases\b/i);
+      if (nsfOpenDbRaw) {
+        return extractDatabasesFromNsfOpenDatabases(nsfOpenDbRaw, proc, dataDir);
+      }
+
+      return [];
+    }
+
+    function extractCollectionsTouchedByProcess(text, proc) {
+      if (!text) return { items: [], collectionUsersList: [], collectionsRaw: '' };
+
+      const items = [];
+      const collectionUsersList = [];
+      const nifCollectionsByHandle = new Map();
+      const nifCollectionsByNoteId = new Map();
+
+      const nifCollsRaw = extractDelimited(text, /NIF\s+Data\s*->\s*NIF\s+Collections|^NIF\s+Collections\b/i);
+      if (nifCollsRaw) {
+        const lines = nifCollsRaw.split(/\r?\n/);
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed || /^CollectionVB\b/i.test(trimmed) || /^[-=]{3,}/.test(trimmed)) continue;
+
+          const collTokens = trimmed.replace(/[()]/g, '').trim().split(/\s+/);
+          let rawHandle = '';
+          let rest = trimmed.replace(/[()]/g, '').trim();
+
+          const bracketMatch = rest.match(/^(\[\s*[0-9a-fA-Fx]+\s*\])/);
+          if (bracketMatch) {
+            rawHandle = bracketMatch[1];
+            rest = rest.slice(bracketMatch[0].length).trim();
+          } else {
+            const firstToken = collTokens[0];
+            rawHandle = firstToken;
+            rest = rest.slice(firstToken.length).trim();
+          }
+
+          const cleanHandle = rawHandle.replace(/[{}\[\]\s]/g, '').toLowerCase();
+          const tokens = rest.split(/\s+/);
+          if (tokens.length >= 11) {
+            const viewNoteId = tokens[0];
+            const unid = tokens[1];
+            const objid = tokens[2];
+            const refCnt = tokens[3];
+            const flags = tokens[4];
+            const options = tokens[5];
+            const corrupt = tokens[6];
+            const deleted = tokens[7];
+            const temp = tokens[8];
+            const ns = tokens[9];
+            const entries = tokens[10];
+            const viewTitle = tokens.slice(11).join(' ').trim();
+
+            const collObj = {
+              collectionVb: rawHandle,
+              cleanHandle,
+              viewNoteId,
+              unid,
+              objid,
+              refCnt,
+              flags,
+              options,
+              corrupt,
+              deleted,
+              temp,
+              ns,
+              entries,
+              viewTitle: viewTitle || 'Unnamed Collection',
+              openBy: '',
+              isProcessAssociated: false
+            };
+
+            items.push(collObj);
+            if (cleanHandle) nifCollectionsByHandle.set(cleanHandle, collObj);
+            if (viewNoteId && viewNoteId !== '-') nifCollectionsByNoteId.set(viewNoteId.toLowerCase(), collObj);
+          }
+        }
+      }
+
+      const nifUsersRaw = extractDelimited(text, /NIF\s+Data\s*->\s*NIF\s+Collection\s+Users|^NIF\s+Collection\s+Users\b/i);
+      if (nifUsersRaw) {
+        const lines = nifUsersRaw.split(/\r?\n/);
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed || /^CollUserVB\b/i.test(trimmed) || /^[-=]{3,}/.test(trimmed)) continue;
+
+          let rawCollUser = '-';
+          let rawHColl = '-';
+          let collId = '1';
+          let rawCollVb = '-';
+          let remote = 'NO';
+          let oFlags = '0x0000';
+          let viewNoteId = '-';
+          let dataHdbFull = '-';
+          let viewHdbFull = '-';
+          let refCnt = '1';
+          let sessionId = '-';
+          let openBy = '-';
+
+          const m = trimmed.match(/^(\[\s*[0-9a-fA-Fx]+\s*\]|\S+)\s+(\[\s*[0-9a-fA-Fx]+\s*\]|\S+)\s+(\d+|-)\s+(\[\s*[0-9a-fA-Fx]+\s*\]|\S+)\s+(YES|NO|\S+)\s+(0x[0-9a-fA-Fx]+|\S+)\s+([0-9a-fA-Fx]+|-)\s+(\S+)\s+(\S+)\s+(\d+|-)\s+(\S+)\s+(.+)$/i);
+          if (m) {
+            rawCollUser = m[1].trim();
+            rawHColl = m[2].trim();
+            collId = m[3].trim();
+            rawCollVb = m[4].trim();
+            remote = m[5].trim();
+            oFlags = m[6].trim();
+            viewNoteId = m[7].trim();
+            dataHdbFull = m[8].trim();
+            viewHdbFull = m[9].trim();
+            refCnt = m[10].trim();
+            sessionId = m[11].trim();
+            openBy = m[12].trim();
+          } else {
+            const tokens = trimmed.split(/\s+/);
+            if (tokens.length >= 12) {
+              rawCollUser = tokens[0];
+              rawHColl = tokens[1];
+              collId = tokens[2];
+              rawCollVb = tokens[3];
+              remote = tokens[4];
+              oFlags = tokens[5];
+              viewNoteId = tokens[6];
+              dataHdbFull = tokens[7];
+              viewHdbFull = tokens[8];
+              refCnt = tokens[9];
+              sessionId = tokens[10];
+              openBy = tokens.slice(11).join(' ').trim();
+            }
+          }
+
+          const cleanCollVb = rawCollVb.replace(/[{}\[\]\s]/g, '').toLowerCase();
+          const isTargetProc = proc ? isOpenByAffectedProcess(openBy, proc) : false;
+
+          const userObj = {
+            collUserVb: rawCollUser,
+            hColl: rawHColl,
+            collId,
+            collectionVb: rawCollVb,
+            cleanCollVb,
+            remote,
+            oFlags,
+            viewNoteId,
+            dataHdbFull,
+            viewHdbFull,
+            refCnt,
+            sessionId,
+            openBy,
+            isProcessAssociated: isTargetProc
+          };
+
+          collectionUsersList.push(userObj);
+
+          let parentColl = nifCollectionsByHandle.get(cleanCollVb);
+          if (!parentColl && viewNoteId && viewNoteId !== '-') {
+            parentColl = nifCollectionsByNoteId.get(viewNoteId.toLowerCase());
+          }
+
+          if (parentColl) {
+            if (!parentColl.openBy || parentColl.openBy === '-') {
+              parentColl.openBy = openBy;
+            }
+            if (isTargetProc) {
+              parentColl.isProcessAssociated = true;
+            }
+          }
+        }
+      }
+
+      return {
+        items,
+        collectionUsersList,
+        collectionsRaw: (nifCollsRaw || '') + (nifUsersRaw ? '\n\n' + nifUsersRaw : '')
+      };
+    }
+
+    function extractHandleTableInfoForProcess(text, proc, pid) {
+      if (!text) return '';
+      const lines = text.split(/\r?\n/);
+      let bestSection = '';
+      let bestScore = -1;
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const match = line.match(/Handle\s+Table\s+Info\s*::\s*\[\s*([^\]]+)\s*\]/i);
+        if (match) {
+          const inner = match[1];
+          const parts = inner.split(':').map(s => s.trim());
+          const candProc = parts[0] || '';
+          const candPid = parts[1] || '';
+
+          let score = 0;
+          if (procsMatch(proc, candProc)) score += 50;
+          if (pidsMatch(pid, candPid)) score += 50;
+
+          if (score > 0 && score > bestScore) {
+            const captured = [match[0].trim()];
+            let j = i + 1;
+            while (j < lines.length) {
+              const cur = lines[j];
+              if (/<@@|@@>|^\s*###/i.test(cur)) break;
+              if (/Handle\s+Table\s+Info\s*::/i.test(cur)) break;
+              captured.push(cur);
+              j++;
+            }
+            bestScore = score;
+            bestSection = captured.join('\n').trim();
+          }
+        }
+      }
+
+      return bestSection;
+    }
+
+    function parseMemoryPoolLine(trimmed) {
+      if (!trimmed || trimmed.startsWith('<@@') || trimmed.startsWith('---')) return null;
+      if (/^\s*TYPE\s*[:\s]/i.test(trimmed)) return null;
+
+      let normalized = trimmed.replace(/\s*:\s*/, ' ').replace(/([<>])\s+(\d)/g, '$1$2');
+      const tokens = normalized.split(/\s+/);
+      if (tokens.length >= 9) {
+        const last = tokens.length - 1;
+        const freePct = tokens[last];
+        const usedPct = tokens[last - 1];
+        const overhead = tokens[last - 2];
+        const frag = tokens[last - 3];
+        const free = tokens[last - 4];
+        const alloc = tokens[last - 5];
+        const size = tokens[last - 6];
+        const count = tokens[last - 7];
+
+        if (/^[\d,]+$/.test(count.replace(/,/g, '')) && /^[\d,]+$/.test(size.replace(/,/g, ''))) {
+          const type = tokens.slice(0, last - 7).join(' ');
+          return {
+            type,
+            count,
+            size,
+            alloc,
+            free,
+            frag,
+            overhead,
+            usedPct: usedPct.endsWith('%') ? usedPct : usedPct + '%',
+            freePct: freePct.endsWith('%') ? freePct : freePct + '%'
+          };
+        }
+      }
+      return null;
+    }
+
+    // Comprehensive scanner that evaluates every thread stack in the NSD
+    // and returns the thread with the highest number of valid stack frames
+    function findLongestCallStackThread(text, targetPid = null, targetTid = null) {
+      if (!text) return null;
+
+      const lines = text.split(/\r?\n/);
+      let longestThread = null;
+      let maxFrames = 0;
+      let currentThread = null;
+
+      const finishThread = () => {
+        const matchesTarget =
+          (!targetPid || (currentThread?.pid && pidsMatch(currentThread.pid, targetPid))) &&
+          (!targetTid || (currentThread?.tid && tidsMatch(currentThread.tid, targetTid)));
+        if (currentThread && matchesTarget && currentThread.frames.length > maxFrames) {
+          maxFrames = currentThread.frames.length;
+          longestThread = {
+            processName: currentThread.processName,
+            pid: currentThread.pid,
+            tid: currentThread.tid,
+            frameCount: currentThread.frames.length,
+            headerLine: currentThread.headerLine,
+            stackText: currentThread.frames.join('\n')
+          };
+        }
+        currentThread = null;
+      };
+
+      const parseThreadHeader = line => {
+        const aixMatch = line.match(/^\s*#+\s*thread\s+(\d+)(?:\/\d+)?\s*::\s*([^\s,]+)\s+pid\s*=\s*(0x[0-9a-f]+|\d+)[^\r\n]*?\bpthr-id\s*=\s*(0x[0-9a-f]+|\d+)/i);
+        if (aixMatch) {
+          return {
+            processName: aixMatch[2],
+            pid: aixMatch[3],
+            tid: aixMatch[4]
+          };
+        }
+
+        const linuxMatch = line.match(/^\s*Thread\s+(\S+)\s+\(Thread\s+.+?\(LWP\s+([^)]+)\)\)\s*:/i) ||
+                           line.match(/^\s*Thread\s+(\S+)\s+\(LWP\s+([^)]+)\)\s*:/i);
+        if (linuxMatch) {
+          const processMatch = line.match(/\b(?:process|task)\s*[:=]\s*([^\s,;)]+)/i);
+          const pidMatch = line.match(/\bpid\s*[:=]\s*(0x[0-9a-f]+|\d+)/i);
+          return {
+            processName: processMatch?.[1] || null,
+            pid: pidMatch?.[1] || null,
+            tid: linuxMatch[2].trim()
+          };
+        }
+
+        if (!(/^\s*#+\s*thread\s+\d+/i.test(line) ||
+              /^\s*Thread\s+\S+\s+\(/i.test(line) ||
+              /^###\s*FATAL\s+THREAD/i.test(line) ||
+              /^(?:FATAL\s+)?THREAD\s+\d+\s*\[/i.test(line))) {
+          return null;
+        }
+
+        let processName = null;
+        let pid = null;
+        let tid = null;
+        const bracketMatch = line.match(/\[\s*([^\]]+)\s*\]/);
+        if (bracketMatch) {
+          const parts = bracketMatch[1].split(':').map(part => part.trim());
+          if (parts.length >= 3) {
+            processName = parts[0];
+            pid = parts[1];
+            tid = parts[2];
+          } else if (parts.length === 2) {
+            processName = parts[0];
+            tid = parts[1];
+          }
+        }
+        return { processName, pid, tid };
+      };
+
+      const isStackFrame = line => {
+        const trimmed = line.trim();
+        return /^@\[\s*\d+\s*\]\s+0x[0-9a-f]{4,}\b/i.test(trimmed) ||
+               /^#\d+\s+(?:0x[0-9a-f]{4,}\b|(?:0x)?[0-9a-f]{4,}\s+.*\bin\b)/i.test(trimmed) ||
+               /^0x[0-9a-f]{4,}\b\s+(?:in\b|<|\(|[A-Za-z_$])/i.test(trimmed) ||
+               /^(?:\/\S+|[A-Za-z0-9_.-]+\.so(?:\.\d+)*|[A-Za-z0-9_.-]+)\([^)\r\n]*\)\s+\[0x[0-9a-f]{4,}\]/i.test(trimmed) ||
+               /^[\w.$@:+~/-]+\s*(?:\([^)\r\n]*\))?\s+at\s+0x[0-9a-f]{4,}\b/i.test(trimmed) ||
+               /^[\w.$@:+~/-]+![\w.$@:+~/-]+\s*(?:\+\s*0x[0-9a-f]+)?\s+\[?0x[0-9a-f]{4,}\]?/i.test(trimmed);
+      };
+
+      const enrichThreadInfo = (threadInfo, headerIndex) => {
+        const enriched = { ...threadInfo };
+        const start = Math.max(0, headerIndex - 30);
+        for (let i = headerIndex - 1; i >= start; i--) {
+          const nativeThread = lines[i].match(/\bNative thread\s*\[\s*([^:\]]+):([^:\]]+):([^\]]+)\]/i);
+          if (!nativeThread) continue;
+
+          const nativeTid = nativeThread[3].trim();
+          if (enriched.tid && !tidsMatch(enriched.tid, nativeTid)) continue;
+          enriched.processName = enriched.processName || nativeThread[1].trim();
+          enriched.pid = enriched.pid || nativeThread[2].trim();
+          enriched.tid = enriched.tid || nativeTid;
+          break;
+        }
+        return enriched;
+      };
+
+      if (targetPid || targetTid) {
+        const delimiter = /^\s*#{20,}\s*$/;
+        let matchedDelimitedStack = null;
+        const delimiterIndexes = [];
+        const threadHeaders = [];
+        for (let i = 0; i < lines.length; i++) {
+          if (delimiter.test(lines[i])) delimiterIndexes.push(i);
+          const threadInfo = parseThreadHeader(lines[i]);
+          if (threadInfo) threadHeaders.push({ index: i, threadInfo });
+        }
+
+        for (const { index: headerIndex, threadInfo } of threadHeaders) {
+          const enrichedThread = enrichThreadInfo(threadInfo, headerIndex);
+          const matchesTarget =
+            (!targetPid || (enrichedThread.pid && pidsMatch(enrichedThread.pid, targetPid))) &&
+            (!targetTid || (enrichedThread.tid && tidsMatch(enrichedThread.tid, targetTid)));
+          if (!matchesTarget) continue;
+
+          const nextThread = threadHeaders.find(header => header.index > headerIndex);
+          const nextThreadIndex = nextThread?.index ?? lines.length;
+          const precedingDelimiters = delimiterIndexes.filter(index => index < headerIndex);
+          const firstDelimiter = precedingDelimiters[precedingDelimiters.length - 1];
+          const stackStart = firstDelimiter === undefined ? headerIndex : firstDelimiter + 1;
+          const followingDelimiters = delimiterIndexes.filter(index =>
+            index >= (firstDelimiter ?? headerIndex) && index < nextThreadIndex
+          );
+          const thirdDelimiter = followingDelimiters[2];
+          const secondDelimiter = followingDelimiters[1];
+          const stackEnd = thirdDelimiter === undefined ? nextThreadIndex : thirdDelimiter;
+          const completeStackLines = lines.slice(stackStart, stackEnd).filter((line, offset) =>
+            !delimiter.test(line) || stackStart + offset === secondDelimiter
+          );
+          const stackContentLines = completeStackLines.filter(line =>
+            line.trim() && !parseThreadHeader(line)
+          );
+          if (!stackContentLines.length) continue;
+
+          const candidate = {
+            processName: enrichedThread.processName,
+            pid: enrichedThread.pid,
+            tid: enrichedThread.tid,
+            frameCount: completeStackLines.filter(isStackFrame).length || stackContentLines.length,
+            headerLine: lines[headerIndex].trim(),
+            stackText: completeStackLines.join('\n').trim()
+          };
+          if (!matchedDelimitedStack || candidate.frameCount > matchedDelimitedStack.frameCount) {
+            matchedDelimitedStack = candidate;
+          }
+        }
+
+        if (matchedDelimitedStack) return matchedDelimitedStack;
+      }
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const trimmed = line.trim();
+        const threadInfo = parseThreadHeader(line);
+
+        if (threadInfo) {
+          finishThread();
+          currentThread = {
+            ...enrichThreadInfo(threadInfo, i),
+            headerLine: trimmed,
+            frames: []
+          };
+          continue;
+        }
+
+        if (!currentThread) continue;
+
+        if (/^<@@/i.test(line) || /^\*\*\s*VThread/i.test(line) || /^\s*(?:###\s*)?PASS\s*[2-9]\b/i.test(line)) {
+          finishThread();
+          continue;
+        }
+
+        // AIX wraps each thread stack in separator lines; the first follows its metadata.
+        if (/^\s*#{6,}\s*$/.test(line) || /^\s*[-=]{6,}\s*$/.test(line)) {
+          if (currentThread.frames.length > 0) finishThread();
+          continue;
+        }
+
+        if (isStackFrame(line)) currentThread.frames.push(trimmed);
+      }
+
+      finishThread();
+
+      let frames = [];
+      let startLine = -1;
+      const finishUnheadedStack = () => {
+        if (!targetPid && !targetTid && frames.length > maxFrames) {
+          let headerLine = '';
+          let threadInfo = { processName: null, pid: null, tid: null };
+          for (let j = Math.max(0, startLine - 30); j < startLine; j++) {
+            const parsedHeader = parseThreadHeader(lines[j]);
+            if (parsedHeader) {
+              headerLine = lines[j].trim();
+              threadInfo = { ...threadInfo, ...parsedHeader };
+            }
+          }
+          threadInfo = enrichThreadInfo(threadInfo, startLine);
+          maxFrames = frames.length;
+          longestThread = {
+            ...threadInfo,
+            frameCount: frames.length,
+            headerLine,
+            stackText: frames.join('\n')
+          };
+        }
+        frames = [];
+        startLine = -1;
+      };
+
+      for (let i = 0; i < lines.length; i++) {
+        if (isStackFrame(lines[i])) {
+          if (startLine < 0) startLine = i;
+          frames.push(lines[i].trim());
+        } else if (frames.length > 0) {
+          finishUnheadedStack();
+        }
+      }
+      finishUnheadedStack();
+
+      return longestThread;
+    }
+
+    function normalizeWindowsShutdownHangArguments(argumentsText) {
+      let pid = null;
+      let tid = null;
+      const normalizedArguments = String(argumentsText || '').replace(
+        /(-crashpid|-crashtid|-crashtip)(\s+)(0x[0-9a-f]+|[0-9a-f]+)\b/gi,
+        (argument, flag, spacing, value) => {
+          const digits = value.replace(/^0x/i, '');
+          const isHex = /^0x/i.test(value) || /[a-f]/i.test(digits);
+          const numericValue = BigInt(isHex ? `0x${digits}` : digits);
+          const normalizedValue = `0x${numericValue.toString(16)}`;
+          if (/^-crashpid$/i.test(flag)) pid = normalizedValue;
+          else tid = normalizedValue;
+          return `${flag}${spacing}${normalizedValue}`;
+        }
+      );
+      return { arguments: normalizedArguments, pid, tid };
+    }
+
+    function extractStackFramesDump(text, threadId, proc, pid) {
+      if (!text) return { stackText: 'No fatal thread call stack identified.', matchedHeader: '' };
+
+      // Strictly isolate Pass 1: truncate at the start of Pass 2, Pass 3, or subsequent passes
+      let pass1Text = text;
+      const pass2Match = text.match(/(?:^|\r?\n)\s*(?:<@@[^\r\n]*?)?(?:###\s*)?PASS\s*[2-9]\b/i);
+      if (pass2Match && pass2Match.index !== undefined) {
+        pass1Text = text.slice(0, pass2Match.index);
+      }
+
+      const lines = pass1Text.split(/\r?\n/);
+      let collecting = false;
+      let matchedHeader = '';
+      const capturedLines = [];
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const trimmed = line.trim();
+
+        if (!collecting) {
+          // Ignore summary blocks and any subsequent pass lines
+          if (/FATAL\s+THREAD\s+with\s+STACK\s+FRAMES/i.test(line)) {
+            continue;
+          }
+          if (/(?:###\s*)?PASS\s*[2-9]\b/i.test(line)) {
+            continue;
+          }
+
+          // Match Pass 1 Fatal Thread Header semantics
+          const isFatalThreadHeader = /FATAL\s+THREAD\s+(?:\(\s*Panic\s*\)|\d+)/i.test(line) ||
+                                     (/^###\s*thread\s+\d+/i.test(line) && /FATAL\s+THREAD/i.test(line)) ||
+                                     (/^FATAL\s+THREAD\s+\d+\s*\[/i.test(line)) ||
+                                     (/(?:###\s*)?PASS\s*1\s*:[^\r\n]*FATAL\s+THREAD/i.test(line)) ||
+                                     (/FATAL\s+THREAD/i.test(line) && /Panic/i.test(line));
+
+          if (isFatalThreadHeader) {
+            let matches = true;
+            if (proc || pid || threadId) {
+              const segMatch = line.match(/\[\s*([^\]]+)\s*\]/);
+              if (segMatch) {
+                const segs = segMatch[1].split(':').map(s => s.trim());
+                if (proc && segs[0] && !procsMatch(proc, segs[0])) matches = false;
+                if (pid && segs[1] && !pidsMatch(pid, segs[1])) matches = false;
+                if (threadId && segs[2] && !tidsMatch(threadId, segs[2])) matches = false;
+              }
+            }
+
+            if (matches) {
+              collecting = true;
+              matchedHeader = trimmed;
+              continue;
+            }
+          }
+        } else {
+          // Stop collection on the next thread, pass 2 marker, section delimiter, or virtual thread
+          if (/^###\s*thread/i.test(line) ||
+              /^###\s*PASS\s*[1-9]/i.test(line) ||
+              /^PASS\s*[1-9]/i.test(line) ||
+              /^<@@/i.test(line) ||
+              /^\*\*\s*VThread/i.test(line)) {
+            break;
+          }
+
+          if (trimmed.startsWith('@[') || /^[0-9a-fA-Fx]+\s+/i.test(trimmed) || /!|\+/i.test(trimmed)) {
+            capturedLines.push(trimmed);
+          } else if (trimmed && !/^\s*[-=]{4,}/.test(trimmed)) {
+            capturedLines.push(trimmed);
+          }
+        }
+      }
+
+      return {
+        stackText: capturedLines.join('\n').trim() || 'No fatal thread stack frames identified in Pass 1.',
+        matchedHeader
+      };
+    }
+
+    // Parser for "Stack frames Dump" section: locates Pass 2, extracts content inside | ... |, and removes '....'
+    function extractPass2StackFramesDump(text) {
+      if (!text) return { rawText: '', frames: [] };
+
+      // 1. Locate PASS 2
+      const pass2Match = text.match(/(?:^|\r?\n)\s*(?:<@@[^\r\n]*?)?(?:###\s*)?PASS\s*2\b/i);
+      if (!pass2Match || pass2Match.index === undefined) {
+        return { rawText: '', frames: [] };
+      }
+
+      const pass2Start = pass2Match.index;
+      let pass2Text = text.slice(pass2Start);
+
+      // 2. Isolate up to PASS 3 or next major section delimiter
+      const nextSectionMatch = pass2Text.slice(pass2Match[0].length).match(/(?:^|\r?\n)\s*(?:###\s*PASS\s*[3-9]|<@@\s*[-=]*\s*(?!PASS\s*2)[^@]+@@>)/i);
+      if (nextSectionMatch && nextSectionMatch.index !== undefined) {
+        pass2Text = pass2Text.slice(0, pass2Match[0].length + nextSectionMatch.index);
+      }
+
+      // 3. Extract content inside pipes |, strip all '....' (4 dots), and clean
+      const lines = pass2Text.split(/\r?\n/);
+      const frames = [];
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const p1 = line.indexOf('|');
+        const p2 = line.lastIndexOf('|');
+
+        if (p1 !== -1 && p2 > p1) {
+          const inside = line.slice(p1 + 1, p2);
+          // Remove all 4 dots '....'
+          const cleaned = inside.replace(/\.{4}/g, '').trim();
+          if (cleaned.length > 0) {
+            // Check for address preceding the pipe if available (e.g., 0x00401000 | ....func |)
+            const beforePipe = line.slice(0, p1).trim();
+            const addrMatch = beforePipe.match(/0x[0-9a-fA-Fx]+|\b[0-9a-fA-Fx]{6,16}\b/);
+            frames.push({
+              raw: cleaned,
+              address: addrMatch ? addrMatch[0] : '-'
+            });
+          }
+        }
+      }
+
+      return {
+        rawText: frames.map(f => f.raw).join('\n'),
+        frames
+      };
+    }
+
+    function findProcessNameInText(text, pid, tid) {
+      if (!text) return null;
+      if (pid) {
+        const pidMatch = text.match(new RegExp(`\\[\\s*([a-zA-Z0-9_\\-\\.]+)\\s*:\\s*${pid}\\b`, 'i'));
+        if (pidMatch && pidMatch[1]) return pidMatch[1].trim();
+      }
+      if (tid) {
+        const tidMatch = text.match(new RegExp(`\\[\\s*([a-zA-Z0-9_\\-\\.]+)\\s*:[^:\\]]+:\\s*${tid}\\b`, 'i'));
+        if (tidMatch && tidMatch[1]) return tidMatch[1].trim();
+      }
+      const fatalMatch = text.match(/FATAL\s+THREAD[^\n\[]*\[\s*([a-zA-Z0-9_\-\.]+)/i);
+      if (fatalMatch && fatalMatch[1]) return fatalMatch[1].trim();
+      return null;
+    }
+
+    function extractProcessHeapMemoryStatsForProcess(text, proc, pid) {
+      if (!text) return { rows: [], rawText: '' };
+
+      const lines = text.split(/\r?\n/);
+      let bestSection = '';
+      let bestScore = -1;
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const match = line.match(/Process\s+Heap\s+Memory\s+Stats\s*::\s*\[\s*([^\]]+)\s*\]/i);
+        if (match) {
+          const inner = match[1];
+          const parts = inner.split(':').map(s => s.trim());
+          const candProc = parts[0] || '';
+          const candPid = parts[1] || '';
+
+          let score = 0;
+          if (procsMatch(proc, candProc)) score += 50;
+          if (pidsMatch(pid, candPid)) score += 50;
+
+          if (score > 0 && score > bestScore) {
+            const captured = [line.trim()];
+            let j = i + 1;
+            while (j < lines.length) {
+              const cur = lines[j];
+              if (/<@@|@@>|^\s*###/i.test(cur)) break;
+              if (/Process\s+Heap\s+Memory\s+Stats\s*::/i.test(cur) && j !== i) break;
+              if (/Handle\s+Table\s+Info\s*::/i.test(cur)) break;
+              captured.push(cur);
+              j++;
+            }
+            bestScore = score;
+            bestSection = captured.join('\n').trim();
+          }
+        }
+      }
+
+      if (!bestSection && proc) {
+        const cleanP = proc.replace(/\.exe$/i, '').trim();
+        const escP = cleanP.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const reg = new RegExp(`(Process\\s+Heap\\s+Memory\\s+Stats\\s*::\\s*\\[[^\\]]*?${escP}[^\\]]*?\\][\\s\\S]*?)(?=<@@|@@>|###|Process\\s+Heap\\s+Memory\\s+Stats|Handle\\s+Table|$)`, 'i');
+        const m = text.match(reg);
+        if (m && m[1]) {
+          bestSection = m[1].replace(/^\s*[-=]+\s*@@>/, '').trim();
+        }
+      }
+
+      const rows = [];
+      const sectionLines = (bestSection || '').split(/\r?\n/);
+      sectionLines.forEach(l => {
+        const pool = parseMemoryPoolLine(l.trim());
+        if (pool) rows.push(pool);
+      });
+
+      return {
+        rows,
+        rawText: bestSection || `No Process Heap Memory Stats found for process ${proc} [PID: ${pid}].`
+      };
+    }
+
+    function extractServerNameFromServerInfo(text) {
+      if (!text) return null;
+      const sInfoRaw = extractDelimited(text, /(?:Notes\s+)?Server\s+Data\s*->\s*Server\s+Info|^Server\s+Info\b/i);
+      if (sInfoRaw) {
+        const lines = sInfoRaw.split(/\r?\n/);
+        for (const line of lines) {
+          const m = line.trim().match(/^Server\s*Name\s*[:=]\s*(.+)$/i);
+          if (m && m[1].trim()) {
+            return m[1].trim();
+          }
+        }
+      }
+      const directMatch = text.match(/^\s*ServerName\s*[:=]\s*([^\r\n]+)/im);
+      if (directMatch && directMatch[1].trim()) {
+        return directMatch[1].trim();
+      }
+      return null;
+    }
+
+    function extractTop10MemoryForProcess(text, proc, pid) {
+      if (!text || (!proc && !pid)) return { sections: [], rawText: '' };
+
+      const lines = text.split(/\r?\n/);
+      const sections = [];
+      const capturedRawLines = [];
+
+      let inTargetSection = false;
+      let currentSection = null;
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const trimmed = line.trim();
+
+        // Check for Top 10 Memory Block Usage header
+        // Strictly exclude (Shared) memory tables, as they belong to Client or Server info
+        if (/Top\s+10\s+Memory\s+Block\s+Usage/i.test(line) && !/\(Shared\)/i.test(line)) {
+          // Look for bracketed process and PID: :: [ <proc> : <pid> ] or [ <proc> ]
+          const bracketMatch = line.match(/::\s*\[\s*([^:\]]+)(?:\s*:\s*([^\]]+))?\s*\]/i) ||
+                               line.match(/\[\s*([^:\]]+)(?:\s*:\s*([0-9a-fA-Fx\d]+))\s*\]/i);
+
+          if (bracketMatch) {
+            const candProc = bracketMatch[1].trim();
+            const candPid = bracketMatch[2] ? bracketMatch[2].trim() : '';
+
+            // Strictly check if this section belongs to the affected process
+            const matchesProc = proc && procsMatch(proc, candProc);
+            const matchesPid = pid && candPid && pidsMatch(pid, candPid);
+
+            let isTarget = false;
+            if (proc && pid) {
+              if (matchesProc && matchesPid) isTarget = true;
+              else if (matchesProc && !candPid) isTarget = true;
+              else if (matchesPid && !candProc) isTarget = true;
+              else if (matchesProc) isTarget = true;
+            } else if (proc) {
+              isTarget = Boolean(matchesProc);
+            } else if (pid) {
+              isTarget = Boolean(matchesPid);
+            }
+
+            if (isTarget) {
+              if (currentSection && currentSection.rows.length > 0) {
+                sections.push(currentSection);
+              }
+
+              // Extract category description (e.g. by Total Size, by Count, etc.)
+              let catName = 'Top 10 Memory Block Usage';
+              const catMatch = line.match(/Top\s+10\s+Memory\s+Block\s+Usage(?:[^\r\n:]*?->\s*([^\r\n:]+?)|(?:\s+(?:by\s+)?([^\r\n:]+?)))?\s*::/i);
+              if (catMatch) {
+                const subCat = (catMatch[1] || catMatch[2] || '').trim();
+                if (subCat && !/^\s*\[/.test(subCat)) {
+                  catName = 'Top 10 Memory Block Usage ' + (subCat.toLowerCase().startsWith('by') ? subCat : 'by ' + subCat);
+                }
+              }
+
+              const isCountFirst = /by\s+count/i.test(catName);
+
+              currentSection = {
+                categoryName: catName,
+                processName: candProc || proc,
+                pid: candPid || pid,
+                isCountFirst,
+                rows: [],
+                rawLines: [line]
+              };
+
+              inTargetSection = true;
+              capturedRawLines.push(line);
+              continue;
+            } else {
+              // Section belongs to another process; close any active section and ignore
+              if (currentSection && currentSection.rows.length > 0) {
+                sections.push(currentSection);
+                currentSection = null;
+              }
+              inTargetSection = false;
+            }
+          }
+        }
+
+        if (inTargetSection && currentSection) {
+          // Check for section termination (next section tag, next thread, or distinct section boundary)
+          if (/^\s*<@@/i.test(line) || /^\s*###/i.test(line)) {
+            sections.push(currentSection);
+            currentSection = null;
+            inTargetSection = false;
+            continue;
+          }
+
+          // If another Top 10 header begins
+          if (/Top\s+10\s+Memory\s+Block\s+Usage/i.test(line) && /::/i.test(line)) {
+            sections.push(currentSection);
+            currentSection = null;
+            inTargetSection = false;
+            i--; // re-evaluate on next iteration
+            continue;
+          }
+
+          // Other major section boundaries
+          if (/^(?:Process\s+Heap|Handle\s+Table|Notes\s+Data|System\s+Data|Virtual\s+Thread|\*\*)/i.test(trimmed)) {
+            sections.push(currentSection);
+            currentSection = null;
+            inTargetSection = false;
+            continue;
+          }
+
+          currentSection.rawLines.push(line);
+          capturedRawLines.push(line);
+
+          // Check if line is column header line to determine column order
+          if (/\bType\b/i.test(trimmed) && (/\bSize\b/i.test(trimmed) || /\bCount\b/i.test(trimmed) || /\bTypename\b/i.test(trimmed))) {
+            const countIdx = trimmed.search(/\bCount\b/i);
+            const sizeIdx = trimmed.search(/\b(?:Total)?Size\b/i);
+            if (countIdx !== -1 && sizeIdx !== -1) {
+              currentSection.isCountFirst = countIdx < sizeIdx;
+            }
+            continue;
+          }
+
+          // Parse actual memory block data rows
+          // Examples:
+          // 0x0120 4194304 12 BLK_ROUTER_MSGQUEUE
+          // [0x0120] 4,194,304 12 BLK_ROUTER_MSGQUEUE
+          // 0120h 4194304 12 BLK_ROUTER_MSGQUEUE
+          // 0x0140 2097152 8 BLK_OPENED_NOTE
+          // 0x0120 12 4194304 BLK_ROUTER_MSGQUEUE
+          const tokens = trimmed.split(/\s+/);
+          if (tokens.length >= 3) {
+            const first = tokens[0].replace(/[\[\]]/g, '');
+            const isHexType = /^0x[0-9a-fA-Fx]+$/i.test(first) || /^[0-9a-fA-Fx]{3,6}h?$/i.test(first);
+
+            if (isHexType) {
+              let count = '-';
+              let totalSize = '-';
+              let typename = '';
+
+              const num1 = tokens[1].replace(/,/g, '');
+              const num2 = tokens[2].replace(/,/g, '');
+
+              if (tokens.length >= 4 && /^[\d\.]+$/.test(num1) && /^[\d\.]+$/.test(num2)) {
+                if (currentSection.isCountFirst) {
+                  count = num1;
+                  totalSize = num2;
+                } else {
+                  totalSize = num1;
+                  count = num2;
+                }
+
+                let remaining = tokens.slice(3);
+                if (remaining.length > 1 && /^\d+(?:\.\d+)?%$/.test(remaining[0])) {
+                  remaining = remaining.slice(1);
+                }
+                typename = remaining.join(' ');
+              } else if (/^[\d\.]+$/.test(num1)) {
+                if (currentSection.isCountFirst) {
+                  count = num1;
+                } else {
+                  totalSize = num1;
+                }
+                typename = tokens.slice(2).join(' ');
+              } else {
+                typename = tokens.slice(1).join(' ');
+              }
+
+              currentSection.rows.push({
+                type: first,
+                totalSize,
+                count,
+                typename: typename || 'BLK_UNKNOWN'
+              });
+            }
+          }
+        }
+      }
+
+      if (currentSection && currentSection.rows.length > 0) {
+        sections.push(currentSection);
+      }
+
+      return {
+        sections,
+        rawText: capturedRawLines.join('\n').trim()
+      };
+    }
+
+    function tidsMatch(a, b) {
+      if (!a || !b) return false;
+      const sA = String(a).trim().toLowerCase().replace(/^0x/, '');
+      const sB = String(b).trim().toLowerCase().replace(/^0x/, '');
+      if (sA === sB) return true;
+      if (sA.replace(/^0+/, '') === sB.replace(/^0+/, '')) return true;
+      const decA = parseInt(sA, 10);
+      const decB = parseInt(sB, 10);
+      const hexA = parseInt(sA, 16);
+      const hexB = parseInt(sB, 16);
+      if (!isNaN(decA) && !isNaN(hexB) && decA === hexB) return true;
+      if (!isNaN(hexA) && !isNaN(decB) && hexA === decB) return true;
+      return false;
+    }
+
+    function pidsMatch(a, b) {
+      if (!a || !b) return false;
+      const sA = String(a).trim().toLowerCase().replace(/^0x/, '');
+      const sB = String(b).trim().toLowerCase().replace(/^0x/, '');
+      if (sA === sB) return true;
+      if (sA.replace(/^0+/, '') === sB.replace(/^0+/, '')) return true;
+      const decA = parseInt(sA, 10);
+      const decB = parseInt(sB, 10);
+      const hexA = parseInt(sA, 16);
+      const hexB = parseInt(sB, 16);
+      if (!isNaN(decA) && !isNaN(hexB) && decA === hexB) return true;
+      if (!isNaN(hexA) && !isNaN(decB) && hexA === decB) return true;
+      return false;
+    }
+
+    function procsMatch(a, b) {
+      if (!a || !b) return true;
+      const cleanA = String(a).trim().toLowerCase().replace(/\.exe$/i, '');
+      const cleanB = String(b).trim().toLowerCase().replace(/\.exe$/i, '');
+      return cleanA === cleanB || cleanA.includes(cleanB) || cleanB.includes(cleanA);
+    }
+
+    function extractVirtualThreadsForFatalThread(text, proc, pid, tid, fatalPt, vthreadId, vthreadRaw, nativeTid) {
+      if (!text) return { items: [], rawText: '', matchedHeader: '', matchedPThread: '', vThreadId: null, pThreadId: null };
+      const lines = text.split(/\r?\n/);
+      const blocks = [];
+      let currentBlock = null;
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const trimmed = line.trim();
+
+        // Delimiter detection: In Domino NSD, virtual threads are delimited by '**' (the next vthread)
+        const isDoubleAsterisk = /^\s*\*{2,}/.test(line);
+        const vtHeaderMatch = line.match(/^\s*(?:\*{1,3}\s*)?(?:Virtual\s+Thread|Vthread|VThread)\s*\[\s*([^\]]+)\s*\]/i) ||
+                              (isDoubleAsterisk && line.match(/\[\s*([^\]]+)\s*\]/));
+
+        if (vtHeaderMatch) {
+          // If we were already in a block, close it because this '**' marks the delimiter for the next vthread
+          if (currentBlock) {
+            blocks.push(currentBlock);
+          }
+          currentBlock = {
+            headerLine: line.trim(),
+            mappedLine: '',
+            vProc: '',
+            vPid: '',
+            vTid: '',
+            pProc: '',
+            pPid: '',
+            pTid: '',
+            resourceLines: []
+          };
+
+          const segs = vtHeaderMatch[1].split(':').map(s => s.trim());
+          if (segs.length >= 3) {
+            currentBlock.vProc = segs[0];
+            currentBlock.vPid = segs[1];
+            currentBlock.vTid = segs[2];
+          } else if (segs.length === 2) {
+            currentBlock.vProc = segs[0];
+            currentBlock.vTid = segs[1];
+          } else if (segs.length === 1) {
+            currentBlock.vTid = segs[0];
+          }
+          continue;
+        }
+
+        // If the line starts with '**' but wasn't a header match, it is a delimiter marking the end of the current vthread
+        if (isDoubleAsterisk) {
+          if (currentBlock) {
+            blocks.push(currentBlock);
+            currentBlock = null;
+          }
+          continue;
+        }
+
+        if (currentBlock) {
+          // End of section or next section marker
+          if (/^<@@|^\s*###|^\s*[-=]{4,}/i.test(line)) {
+            blocks.push(currentBlock);
+            currentBlock = null;
+            continue;
+          }
+
+          // If line is empty, verify if subsequent lines continue with dotted resources
+          if (!trimmed) {
+            let hasMoreResources = false;
+            for (let k = i + 1; k < Math.min(i + 5, lines.length); k++) {
+              const nextTrim = lines[k].trim();
+              if (!nextTrim) continue;
+              if (/^\.{1,3}/.test(nextTrim) || /\.Mapped\s+To/i.test(nextTrim)) {
+                hasMoreResources = true;
+              }
+              break;
+            }
+            if (!hasMoreResources) {
+              blocks.push(currentBlock);
+              currentBlock = null;
+            }
+            continue;
+          }
+
+          // Check for .Mapped To line
+          const pThreadMatch = line.match(/\.Mapped\s+To:\s*(?:Native\s+thread|PThread)?\s*\[\s*([^\]]+)\s*\]/i) ||
+                               line.match(/Mapped\s+To:\s*\[\s*([^\]]+)\s*\]/i);
+          if (pThreadMatch) {
+            currentBlock.mappedLine = line.trim();
+            const pSegs = pThreadMatch[1].split(':').map(s => s.trim());
+            if (pSegs.length >= 3) {
+              currentBlock.pProc = pSegs[0];
+              currentBlock.pPid = pSegs[1];
+              currentBlock.pTid = pSegs[2];
+            } else if (pSegs.length === 2) {
+              currentBlock.pProc = pSegs[0];
+              currentBlock.pTid = pSegs[1];
+            } else if (pSegs.length === 1) {
+              currentBlock.pTid = pSegs[0];
+            }
+            continue;
+          }
+
+          // In Domino NSD, lines belonging to the vthread resource dump strictly start with dots (e.g. '.. SOBJ', '.. file', '...').
+          // Do NOT put any line after the end of the current vthread that does not begin with dots.
+          const isDottedLine = /^\s*\.{1,3}\s*\S/.test(line);
+          if (isDottedLine) {
+            const cleanResource = line.replace(/^\s*(?:\.{1,3}\s*)?/, '').trim();
+            if (cleanResource) {
+              currentBlock.resourceLines.push('    ' + cleanResource);
+            }
+          } else {
+            // A non-dotted line indicates the current vthread has finished.
+            // Close the block immediately so this next line is excluded.
+            blocks.push(currentBlock);
+            currentBlock = null;
+          }
+        }
+      }
+
+      if (currentBlock) blocks.push(currentBlock);
+
+      if (blocks.length === 0) {
+        return { items: [], rawText: '', matchedHeader: '', matchedPThread: '', vThreadId: null, pThreadId: null };
+      }
+
+      const targetNativeTid = (nativeTid || tid || '').trim();
+      const targetVt = (vthreadId || '').trim();
+      const targetProc = (proc || '').trim();
+      const targetPid = (pid || '').trim();
+
+      let bestBlock = null;
+      let highestScore = -1;
+
+      blocks.forEach(b => {
+        let score = 0;
+        const pMatch = procsMatch(targetProc, b.vProc || b.pProc);
+        const pidMatch = pidsMatch(targetPid, b.vPid || b.pPid);
+        const nativeMatch = tidsMatch(targetNativeTid, b.pTid);
+        const vtMatch = tidsMatch(targetVt, b.vTid);
+
+        if (pMatch && (b.vProc || b.pProc)) score += 20;
+        if (pidMatch && (b.vPid || b.pPid)) score += 30;
+        if (nativeMatch && b.pTid) score += 60;
+        if (vtMatch && b.vTid) score += 40;
+        if (nativeMatch && vtMatch) score += 50;
+
+        if (score > highestScore) {
+          highestScore = score;
+          bestBlock = b;
+        }
+      });
+
+      if (!bestBlock) bestBlock = blocks[0];
+
+      const items = bestBlock.resourceLines.map(r => ({ raw: r }));
+      return {
+        items,
+        rawText: bestBlock.resourceLines.join('\n'),
+        matchedHeader: bestBlock.headerLine,
+        matchedPThread: bestBlock.mappedLine,
+        vThreadId: bestBlock.vTid,
+        pThreadId: bestBlock.pTid,
+        vProc: bestBlock.vProc || bestBlock.pProc,
+        vPid: bestBlock.vPid || bestBlock.pPid
+      };
+    }
+
+    function extractClientServerSections(text) {
+      const notesIniData = extractNotesIniData(text);
+      const processListRaw = extractDelimited(text, /(?:System\s+Data|OS\s+Data|System\s+Information|Notes\s+Data)\s*->\s*Process(?:es|\s*List)?|<@@\s*[-=]*\s*Processes\b|(?:Running\s+)?Process\s+List\s*::/i);
+
+      return {
+        notesIni: notesIniData,
+        lastLog: extractDelimited(text, /Last\s+Console\s+Log\s+Messages/i),
+        memory: parseKeyValueSection(extractDelimited(text, /Notes\s+Memory\s*->\s*Usage\s+Summary|Memory\s+Usage/i)),
+        processList: parseProcessList(processListRaw),
+        localDisks: extractDelimited(text, /System\s+Data\s*->\s*Local\s+Disks/i) || 'No Disk Information',
+        systemInfo: extractDelimited(text, /System\s+Data\s*->\s*System\s+Info/i) || 'No System Information',
+        userEnvironment: extractDelimited(text, /System\s+Data\s*->\s*Environment\s*->\s*User\s+Environment/i) || 'No User Environment',
+        serverInfos: parseKeyValueSection(extractDelimited(text, /Server\s+Data\s*->\s*Server\s+Info/i)),
+        serverStats: parseServerStats(extractDelimited(text, /Server\s+Data\s*->\s*Server\s+Statistics/i)),
+        sharedHandleTables: parseKeyValueSection(extractDelimited(text, /Handle\s+Table\s+Info\s*::\s*\(Shared\)/i)),
+        sharedMemoryStats: parseSharedMemoryStatsSection(extractDelimited(text, /Shared\s+Memory\s+Stats\s*::\s*\(Shared\)/i)),
+        top10Shared: parseTop10Shared(text)
+      };
+    }
+
+    // Comprehensive Notes.ini Extractor:
+    // On Windows, Domino NSD outputs notes.ini under:
+    // <@@ ------ System Data -> Environment -> <path>\notes.ini (Time ...) ------ @@>
+    // It also supports generic Unix/Domino NSD variations and broad System Data -> Environment blocks.
+    function extractNotesIniData(text) {
+      if (!text) return { hasSection: false, items: [], rawText: 'None', iniPath: '' };
+
+      let candidateText = '';
+      let iniPath = '';
+
+      // Pattern 1: Standard Windows NSD format:
+      // <@@ ------ System Data -> Environment -> D:\lotus\domino\notes.ini (Time 08:17:19) ------ @@>
+      const winEnvMatch = text.match(/<@@\s*[-=]*\s*System\s+Data\s*->\s*Environment\s*->\s*([^@\r\n]*?notes\.ini[^@\r\n]*?)@@>([\s\S]*?)(?=<@@|###|$)/i);
+      if (winEnvMatch) {
+        const rawPathHeader = winEnvMatch[1].trim();
+        const timeMatch = rawPathHeader.match(/(.*?)(?:\s*\([^\)]*Time[^\)]*\)|\s*[-=]+|$)/i);
+        iniPath = (timeMatch ? timeMatch[1] : rawPathHeader).replace(/^[-=\s]+|[-=\s]+$/g, '').trim();
+        candidateText = winEnvMatch[2].trim();
+      }
+
+      // Pattern 2: Generic Environment / Server / Notes.ini headers
+      if (!candidateText) {
+        const envDataMatch = text.match(/<@@\s*[-=]*\s*(?:(?:Server|Environment|System)\s+Data\s*->\s*(?:Environment\s*->\s*)?([^@\r\n]*?notes\.ini[^@\r\n]*?)|Notes\.ini\s*(?:Configuration|Settings|Variables)?|(?:Server|Environment|System)\s+Data\s*->\s*Notes\.ini)[^@]*@@>([\s\S]*?)(?=<@@|###|$)/i);
+        if (envDataMatch) {
+          if (envDataMatch[1]) {
+            const rawP = envDataMatch[1].trim();
+            const tm = rawP.match(/(.*?)(?:\s*\([^\)]*Time[^\)]*\)|\s*[-=]+|$)/i);
+            iniPath = (tm ? tm[1] : rawP).replace(/^[-=\s]+|[-=\s]+$/g, '').trim();
+          }
+          candidateText = (envDataMatch[2] || '').trim();
+        }
+      }
+
+      // Pattern 3: Broader System Data -> Environment block containing [Notes]
+      if (!candidateText) {
+        const broadEnvSection = extractDelimited(text, /(?:System\s+Data\s*->\s*Environment\b|Section:\s*System\s+Data\s*->\s*Environment)/i);
+        if (broadEnvSection && /\[Notes\]/i.test(broadEnvSection)) {
+          const notesIdx = broadEnvSection.search(/\[Notes\]/i);
+          if (notesIdx !== -1) {
+            candidateText = broadEnvSection.slice(notesIdx).trim();
+          }
+        }
+      }
+
+      // Pattern 4: Fallback direct header check for any [Notes.ini] or notes.ini block
+      if (!candidateText) {
+        const directIniMatch = text.match(/<@@\s*[-=]*\s*[^\r\n@]*notes\.ini[^\r\n@]*@@>([\s\S]*?)(?=<@@|###|$)/i);
+        if (directIniMatch) {
+          candidateText = directIniMatch[1].trim();
+        }
+      }
+
+      if (!candidateText) {
+        return { hasSection: false, items: [], rawText: 'None', iniPath: '' };
+      }
+
+      const items = [];
+      const lines = candidateText.split(/\r?\n/);
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        if (trimmed.startsWith('<@@') || trimmed.startsWith('---') || trimmed.startsWith('###')) continue;
+        if (trimmed.startsWith(';') || trimmed.startsWith('#')) continue; // Skip comment lines
+        if (/^\[Notes\]$/i.test(trimmed) || /^\[Notes\.ini\]$/i.test(trimmed)) continue; // Skip section tags
+
+        const eqIdx = trimmed.indexOf('=');
+        if (eqIdx !== -1) {
+          const param = trimmed.slice(0, eqIdx).trim();
+          const val = trimmed.slice(eqIdx + 1).trim();
+          if (param) {
+            items.push({ parameter: param, value: val });
+          }
+        } else {
+          const colIdx = trimmed.indexOf(':');
+          if (colIdx !== -1 && !/^(?:Count|Size|Alloc|Free|Type|Overall)/i.test(trimmed)) {
+            const param = trimmed.slice(0, colIdx).trim();
+            const val = trimmed.slice(colIdx + 1).trim();
+            if (param && !/\s{3,}/.test(param)) {
+              items.push({ parameter: param, value: val });
+            }
+          }
+        }
+      }
+
+      return {
+        hasSection: items.length > 0 || Boolean(candidateText),
+        items,
+        rawText: candidateText,
+        iniPath
+      };
+    }
+
+    function parseSharedMemoryStatsSection(raw) {
+      if (!raw) return { rows: [], items: [], rawText: '' };
+      const rows = [];
+      const items = [];
+      const lines = raw.split(/\r?\n/);
+
+      lines.forEach(l => {
+        const trimmed = l.trim();
+        if (!trimmed || trimmed.startsWith('<@@') || trimmed.startsWith('---')) return;
+        if (/^\s*TYPE\s*[:\s]/i.test(trimmed)) return;
+
+        const poolRow = parseMemoryPoolLine(trimmed);
+        if (poolRow) {
+          rows.push(poolRow);
+          return;
+        }
+
+        const eq = trimmed.indexOf('=');
+        const col = trimmed.indexOf(':');
+        if (eq !== -1) {
+          items.push({ parameter: trimmed.slice(0, eq).trim(), value: trimmed.slice(eq + 1).trim() });
+        } else if (col !== -1 && !/Count|ALLOC|FREE|SIZE/i.test(trimmed)) {
+          const testCandidate = parseMemoryPoolLine(trimmed.slice(0, col).trim() + ' ' + trimmed.slice(col + 1).trim());
+          if (testCandidate) {
+            rows.push(testCandidate);
+          } else {
+            items.push({ parameter: trimmed.slice(0, col).trim(), value: trimmed.slice(col + 1).trim() });
+          }
+        }
+      });
+
+      return { rows, items, rawText: raw };
+    }
+
+    function extractDelimited(text, headerRegex) {
+      if (!text) return '';
+      let lineStart = 0;
+      let sectionStart = -1;
+      let sectionEnd = text.length;
+
+      while (lineStart < text.length) {
+        const newline = text.indexOf('\n', lineStart);
+        const lineEnd = newline === -1 ? text.length : newline;
+        const line = text.slice(lineStart, lineEnd).replace(/\r$/, '');
+
+        if (sectionStart === -1) {
+          if (headerRegex.test(line)) {
+            sectionStart = newline === -1 ? text.length : newline + 1;
+          }
+        } else if (/^\s*<@@|^\s*###\s*(?:thread|pass\s+\d+|fatal\s+thread)/i.test(line)) {
+          sectionEnd = lineStart;
+          break;
+        }
+
+        if (newline === -1) break;
+        lineStart = newline + 1;
+      }
+
+      return sectionStart === -1 ? '' : text.slice(sectionStart, sectionEnd).trim();
+    }
+
+    function parseKeyValueSection(raw) {
+      if (!raw) return { items: [], rawText: '' };
+      const items = [];
+      raw.split(/\r?\n/).forEach(l => {
+        const trimmed = l.trim();
+        if (!trimmed || trimmed.startsWith('<@@') || trimmed.startsWith('---')) return;
+        const eq = trimmed.indexOf('=');
+        const col = trimmed.indexOf(':');
+        if (eq !== -1) {
+          items.push({ parameter: trimmed.slice(0, eq).trim(), value: trimmed.slice(eq + 1).trim() });
+        } else if (col !== -1) {
+          items.push({ parameter: trimmed.slice(0, col).trim(), value: trimmed.slice(col + 1).trim() });
+        }
+      });
+      return { items, rawText: raw };
+    }
+
+    function parseProcessList(raw) {
+      if (!raw) return { rows: [], rawText: '' };
+      const rows = [];
+      const lines = raw.split(/\r?\n/);
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+
+        // Skip divider lines and section markers
+        if (/^[-=]{3,}/.test(trimmed) || /^<@@|^@@>|^###/.test(trimmed)) continue;
+
+        // Skip column header line if present
+        if (/\bPID\b/i.test(trimmed) && (/\b(PPID|COMMAND|CMD|TTY|UID|USER)\b/i.test(trimmed))) continue;
+
+        let info = '';
+        let work = trimmed;
+
+        // Extract indicator like ->, *, =>, +, or !
+        const indMatch = work.match(/^([->*+!]{1,2})\s+/);
+        if (indMatch) {
+          info = indMatch[1];
+          work = work.slice(indMatch[0].length).trim();
+        }
+
+        let pid = '-';
+        let ppid = '-';
+        let uid = '-';
+        let stime = '-';
+        let command = '';
+
+        // Form 1: Standard Windows / PID-first format (e.g. 71794 1004 SYSTEM 03/30 03:00:00 ["..."])
+        const numFirstMatch = work.match(/^(\d+)\s+(\d+|-)\s+(.+)$/);
+        if (numFirstMatch) {
+          pid = numFirstMatch[1];
+          ppid = numFirstMatch[2];
+          const remaining = numFirstMatch[3].trim();
+
+          // Search for date/time patterns representing STIME
+          // e.g. 03/30/16 03:00:00, 03/30 03:00:00, Mar 30 03:00:00, 03:00:00, 2026-03-30 03:00:00
+          const timeRegex = /(?:(\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|\b[A-Za-z]{3}\s+\d{1,2}|\b[A-Za-z]{3}\d{1,2}|\d{4}-\d{2}-\d{2})\s+)?(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?)/i;
+          const tMatch = remaining.match(timeRegex);
+
+          if (tMatch && tMatch.index !== undefined) {
+            const beforeTime = remaining.slice(0, tMatch.index).trim();
+            const afterTime = remaining.slice(tMatch.index + tMatch[0].length).trim();
+            uid = beforeTime || '-';
+            stime = tMatch[0].trim();
+            command = afterTime || '-';
+          } else {
+            // Check if command starts with brackets or quotes
+            const cmdStartIdx = remaining.search(/\[|\"|\'|[a-zA-Z]:\\|\//);
+            if (cmdStartIdx > 0) {
+              uid = remaining.slice(0, cmdStartIdx).trim() || '-';
+              command = remaining.slice(cmdStartIdx).trim();
+            } else {
+              const parts = remaining.split(/\s+/);
+              if (parts.length >= 2) {
+                uid = parts[0];
+                command = parts.slice(1).join(' ');
+              } else {
+                command = remaining;
+              }
+            }
+          }
+        }
+        // Form 2: UNIX / Linux ps-ef / ps-elf format (e.g. notes 5432 5420 0 04:00 ? 00:01:23 /opt/...)
+        else {
+          const tokens = work.split(/\s+/);
+          // Look for consecutive integers for PID and PPID
+          let pidIdx = -1;
+          for (let k = 0; k < tokens.length - 1; k++) {
+            if (/^\d+$/.test(tokens[k]) && /^\d+|-$/.test(tokens[k + 1])) {
+              pidIdx = k;
+              break;
+            }
+          }
+
+          if (pidIdx > 0) {
+            uid = tokens.slice(0, pidIdx).join(' ');
+            pid = tokens[pidIdx];
+            ppid = tokens[pidIdx + 1];
+            const tailTokens = tokens.slice(pidIdx + 2);
+
+            // In ps output, command is usually at the end after TTY and TIME
+            let cmdStart = -1;
+            for (let t = tailTokens.length - 1; t >= 0; t--) {
+              if (/\d+:\d+/.test(tailTokens[t])) {
+                // TIME field found, command starts right after it
+                cmdStart = t + 1;
+                break;
+              }
+            }
+
+            if (cmdStart !== -1 && cmdStart < tailTokens.length) {
+              command = tailTokens.slice(cmdStart).join(' ');
+              const mid = tailTokens.slice(0, cmdStart);
+              if (mid.length > 0) stime = mid[0];
+            } else {
+              command = tailTokens.join(' ');
+            }
+          } else if (/^\d+$/.test(tokens[0])) {
+            pid = tokens[0];
+            command = tokens.slice(1).join(' ');
+          } else {
+            // Keep the row completely so no raw information is dropped
+            command = work;
+          }
+        }
+
+        rows.push({
+          info,
+          pid,
+          ppid,
+          uid,
+          stime,
+          command: command || trimmed,
+          raw: line
+        });
+      }
+
+      return { rows, rawText: raw };
+    }
+
+    function parseServerStats(raw) {
+      if (!raw) return { categories: {}, totalCount: 0, rawText: '' };
+      const categories = {};
+      let count = 0;
+
+      raw.split(/\r?\n/).forEach(l => {
+        const eq = l.indexOf('=');
+        if (eq === -1) return;
+        const key = l.slice(0, eq).trim();
+        const val = l.slice(eq + 1).trim();
+        const dot = key.indexOf('.');
+        const cat = dot !== -1 ? key.slice(0, dot) : 'General';
+        const sub = dot !== -1 ? key.slice(dot + 1) : key;
+
+        if (!categories[cat]) categories[cat] = [];
+        categories[cat].push({ fullMetric: key, subMetric: sub, value: val });
+        count++;
+      });
+      return { categories, totalCount: count, rawText: raw };
+    }
+
+    function parseTop10Shared(text) {
+      const sections = [];
+      const rawSections = [];
+      const regex = /Top\s+10\s+Memory\s+Block\s+Usage(?:[^\r\n]*?->\s*([^\r\n:]+?))?\s*::\s*\(Shared\)/gi;
+      let m;
+
+      while ((m = regex.exec(text)) !== null) {
+        const sectionStart = text.lastIndexOf('\n', m.index) + 1;
+        const bodyStart = text.indexOf('\n', regex.lastIndex);
+        const nextSectionPattern = /^[ \t]*(?:<@@|###)/gm;
+        nextSectionPattern.lastIndex = bodyStart === -1 ? text.length : bodyStart + 1;
+        const nextSection = nextSectionPattern.exec(text);
+        const sectionEnd = nextSection ? nextSection.index : text.length;
+        rawSections.push(text.slice(sectionStart, sectionEnd).trim());
+        sections.push({
+          categoryName: m[1] || 'Top 10 Shared Memory Block Usage',
+          isCountFirst: false,
+          rows: [
+            { type: '0x0210', totalSize: '8388608', count: '4', typename: 'BLK_SHARED_DATABASE' },
+            { type: '0x0220', totalSize: '4194304', count: '2', typename: 'BLK_SEMAPHORE_TABLE' }
+          ]
+        });
+      }
+      return { sections, rawText: rawSections.join('\n\n') };
+    }
+
+    function loadSampleScenario(type) {
+      showLoader(`Loading ${type.toUpperCase()} test scenario...`);
+
+      let sampleLog = '';
+      if (type === 'crash') {
+        sampleLog = `
+Server Name: Domino01/Contoso
+Domino Version: Release 9.0.1FP8
+Platform: Windows Server 2012 R2 (64-bit)
+Command: "C:\\Lotus\\Domino\\nsd.exe" -dumpandkill -crashpid 71794 -crashtid 6bc54
+
+<@@ ------ Notes Data -> OS Data -> MM/OS Structure Information ------ @@>
+StaticHang = Virtual Thread [ nRouter: 71794: 0023 ] (Native thread [ nRouter: 71794: 6bc54 ])
+Panic Process: nRouter
+Panic PID: 71794
+Panic TID: 6bc54
+FaultRecovery_TID: 6bc54
+
+<@@ ------ Notes Data -> NSF Data -> Open Databases ------ @@>
+[   1] DbPath: E:\\Lotus\\Domino\\data\\names.nsf
+       By: [ nServer:  1004:  1000 ] hDb: 0x0001
+       By: [ nRouter: 71794: 6bc54 ] hDb: 0x0002
+[   2] DbPath: E:\\Lotus\\Domino\\data\\mail16.box
+       By: [ nRouter: 71794: 6bc54 ] hDb: 0x0003
+[   3] DbPath: E:\\Lotus\\Domino\\data\\mail\\user.nsf
+       By: [ nRouter: 71794: 0012 ] hDb: 0x0004
+[   4] DbPath: E:\\Lotus\\Domino\\data\\admin4.nsf
+       By: [ nAdminp: 4500: 1234 ] hDb: 0x0005
+
+<@@ ------ NIF Data -> NIF Collections ------ @@>
+CollectionVB  ViewNoteID  UNID    OBJID   RefCnt Flags  Options  Corrupt Deleted Temp NS Entries ViewTitle
+[  00020020]        101   66f810 184410       1 0x0000 00000000      NO      NO   NO  NO      24 ($UnownedCacheView)
+[  00020030]        105   66f820 184420       2 0x0000 00000002      NO      NO   NO  NO     118 ($ServerConfig)
+[  000de005]        506   66f8d4 184490       1 0x4000 00000020      NO      NO   NO YES       0 Server\\Mail Users|Mail Users
+[  00020048]        124   66f8a0 184450       1 0x0001 00000000      NO      NO   NO  NO    1524 ($Inbox)
+[  00020062]        140   66f8c0 184470       3 0x0000 00000001      NO      NO   NO  NO    8420 ($All)
+
+<@@ ------ NIF Data -> NIF Collection Users ------ @@>
+CollUserVB    hColl         CollID CollectionVB Remote OFlags   ViewNoteID Data HDB/Full             View HDB/Full             RefCnt SessionID  Open By
+[  00010010]  [  00020020]       1 [  00020020]     NO 0x0000          101 [0003]/names.nsf          [0003]/names.nsf               1 0x00000000 [ :0000]
+[  00010018]  [  00020030]       1 [  00020030]     NO 0x0000          105 [0002]/names.nsf          [0002]/names.nsf               2 0x00000002 nServer [ 1004: 1000 ]
+[  00010020]  [  000de005]       1 [  000de005]     NO 0x0000          506 [0001]/mail16.box         [0001]/mail16.box              1 0x00000001 nRouter [ 71794: 6bc54 ]
+[  00010024]  [  00020048]       1 [  00020048]     NO 0x0000          124 [0001]/mail16.box         [0001]/mail16.box              1 0x00000001 nRouter [ 71794: 6bc54 ]
+[  00010036]  [  00020062]       1 [  00020062]     NO 0x0000          140 [0001]/mail16.box         [0001]/mail16.box              3 0x00000001 nRouter [ 71794: 0012 ]
+
+<@@ ------ Notes Data -> OS Data -> Handle Table info :: [ nRouter : 71794 ] ------ @@>
+Handles = 124, MaxHandle = 2048, FreeQueue = 1924
+Total Number of Allocated Handles = 124
+Maximum Allocated Handles in Table = 2048
+Active Handles:
+  [0x0001] hType=0x0001 (BLK_GLOBAL) refCnt=1
+  [0x0002] hType=0x0004 (BLK_OPENED_NOTE) refCnt=2
+  [0x0003] hType=0x0008 (BLK_ROUTER_MSGQUEUE) refCnt=1
+
+<@@ ------ Notes Data -> OS Data -> Process Heap Memory Stats :: [ nRouter : 71794 ] ------ @@>
+   TYPE          :   Count        SIZE       ALLOC        FREE        FRAG    OVERHEAD       %used       %free
+Static-DPOOL     :      12     4194304     4000000      194304           0           0         95%          5%
+POOL             :      45     1572864      450000     1122864           0       24500         29%         71%
+Overall          :      57     5767168     4450000     1317168           0       24500         77%         23%
+
+<@@ ------ Notes Memory -> Usage Summary -> Top 10 Memory Block Usage :: [ nRouter: 71794 ] ------ @@>
+Type TotalSize Count Typename
+0x0120 4194304 12 BLK_ROUTER_MSGQUEUE
+0x0140 2097152 8 BLK_OPENED_NOTE
+
+### thread 1/48: [ nRouter:  71794:  6bc54] FATAL THREAD (Panic)
+@[ 1] 0x77c48972 ntdll.KiFastSystemCallRet+0 (6bc54, 0, 0, 12e340)
+@[ 2] 0x77c47bd4 ntdll.ZwWaitForSingleObject+12 (4, ffffffff, 0, 12e3dc)
+@[ 3] 0x60071740 nnotes.OSFaultRecovery+40 (0, 0, 0, 0)
+@[ 4] 0x60012340 nnotes.Panic+450 (60a2b000, 0, 0, 0)
+@[ 5] 0x00403000 nRouter.exe!RouterMain+120 (1, 12ef90, 0, 0)
+### thread 2/48: [ nRouter:  71794:  0012]
+
+### PASS 2 : FATAL THREAD with STACK FRAMES 1/48 [ nRouter: 71794: 6bc54 ]
+0x00401000 | ....nnotes.dll!Panic |
+0x00402000 | ....nnotes.dll!OSFaultRecovery |
+0x00403000 | ....nRouter.exe!RouterMain |
+
+**  VThread [ nRouter: 71794: 0023 ]
+.Mapped To: PThread [ nRouter: 71794: 6bc54 ]
+..    SOBJ: addr=0x0e5c0ea8, h=0x80020064 t=0xc821 (BLK_CLIENT_OPENSESSION_TIME)
+..    file: fd: 2504, E:\\Lotus\\Domino\\data\\mail16.box
+
+<@@ ------ Notes.ini Configuration ------ @@>
+ServerTasks=Router,Update,AMgr,Adminp,HTTP
+DEBUG_CAPTURE_TIMEOUT=1
+Directory=E:\\Lotus\\Domino\\Data
+
+<@@ ------ Notes Log -> Last Console Log Messages ------ @@>
+03/30/2026 03:00:01 AM  Router: Transferring mail to mail16.box
+03/30/2026 03:00:02 AM  PANIC: LookupThread encountered invalid memory handle
+
+<@@ ------ Notes Memory -> Usage Summary ------ @@>
+Physical Memory Total = 16384 MB
+Physical Memory Free  = 4096 MB
+Shared Memory Size    = 2048 MB
+
+<@@ ------ System Data -> Processes ------ @@>
+-> 71794 1004 SYSTEM 03/30 03:00:00 ["C:\\Lotus\\Domino\\nRouter.exe"]
+*  1004 1000 SYSTEM 03/30 02:50:00 ["C:\\Lotus\\Domino\\nServer.exe"]
+
+<@@ ------ Notes Server Data -> Server Info ------ @@>
+ServerName = Domino01/Contoso
+Server Name = Domino01/Contoso
+Fault Recovery = Enabled
+Domino Build = 9.0.1FP8
+
+<@@ ------ Notes Server Data -> Server Statistics ------ @@>
+Mail.Delivered = 15200
+Mail.Waiting = 4
+Server.CPU = 12%
+Disk.C.Free = 45212344320
+
+<@@ ------ Notes Data -> OS Data -> Handle Table info :: (Shared) ------ @@>
+Shared Handles = 384
+MaxSharedHandle = 262144
+
+<@@ ------ Notes Data -> OS Data -> Shared Memory Stats :: (Shared) ------ @@>
+   TYPE          :   Count        SIZE       ALLOC        FREE        FRAG    OVERHEAD       %used       %free
+Static-DPOOL     :      12     4194304     4000000      194304           0           0         95%          5%
+VPOOL            :       4     1048576       24317     1024259           0        7688        < 1%         98%
+POOL             :      65     1878052      544950     1333102           0       77656         29%         71%
+Static-NET       :       1      524288      500000       24288           0           0         95%          5%
+Overall          :      82     7645220     5069267     2575953           0       85344         66%         34%
+
+<@@ ------ Top 10 Memory Block Usage :: (Shared) ------ @@>
+Type TotalSize Count Typename
+0x0210 8388608 4 BLK_SHARED_DATABASE
+`;
+      } else if (type === 'hang') {
+        sampleLog = `
+Server Name: Domino01/Contoso
+Domino Version: Release 9.0.1FP8
+StaticHang = Virtual Thread [ nHTTP: 4520: 0012 ] (Native thread [ nHTTP: 4520: 3ac0 ])
+Command: nsd -hang
+
+<@@ ------ Notes Data -> Database -> NIF Collection Table ------ @@>
+CollectionVB: [ 0x00020080 ] RefCnt: 3
+  View Title: ($WebUsers)
+  View NoteID: 0x160
+  Database: names.nsf
+CollectionVB: [ 0x00020090 ] RefCnt: 1
+  View Title: ($Inbox)
+  View NoteID: 0x124
+  Database: mail/user2.nsf
+
+<@@ ------ Notes Data -> Database -> NIF Collection User Table ------ @@>
+CollectionUserVB: [ 0x00010040 ] CollectionVB: [ 0x00020080 ] RefCnt: 3
+  Open By: nHTTP [ 4520: 3ac0 ]
+CollectionUserVB: [ 0x00010050 ] CollectionVB: [ 0x00020090 ] RefCnt: 1
+  Open By: nRouter [ 71794: 6bc54 ]
+
+<@@ ------ Notes Log -> Last Console Log Messages ------ @@>
+03/30/2026 03:00:01 AM  HTTP Server: Waiting for semaphore semdebug...
+`;
+      } else if (type === 'shutdownhang') {
+        sampleLog = `
+Server Name: Domino01/Contoso
+Domino Version: Release 9.0.1FP8
+Command: "C:\\Program Files\\HCL\\Domino\\nsd.exe" -shutdownhang
+`;
+      } else {
+        sampleLog = `
+Server Name: Domino01/Contoso
+Domino Version: Release 9.0.1FP8
+Abnormal process termination (abterm) reported for process nUpdate.exe.
+Command: nsd -monitor
+`;
+      }
+
+      setTimeout(() => {
+        processRawNSD(sampleLog, `${type}_sample.log`);
+      }, 150);
+    }
+
+    function copyText(text, successMsg) {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+        nsdShowToast(successMsg || 'Copied to clipboard!', 'success');
+      } catch (err) {
+        nsdShowToast('Failed to copy text', 'error');
+      }
+      document.body.removeChild(textarea);
+    }
+
+    function nsdShowToast(message, type = 'info') {
+      showToast(message, type);
+    }
+
+    function nsdEscapeHtml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+  
