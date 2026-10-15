@@ -1,6 +1,7 @@
 
     let currentAnalysisData = null;
     let currentActiveDebugPlan = null;
+    let currentPendingNsd = null;
     const MAX_RENDERED_TABLE_ROWS = 500;
     const NSD_PREVIEW_SECTIONS = [
       { group: 'thread', id: 'wrapperThreadSummary', label: 'Process and thread summary' },
@@ -19,6 +20,8 @@
       { group: 'clientServer', id: 'wrapperCsLastLog', label: 'Last log entries' },
       { group: 'clientServer', id: 'wrapperCsMemory', label: 'Memory' },
       { group: 'clientServer', id: 'wrapperCsProcessList', label: 'Process list' },
+      { group: 'clientServer', id: 'wrapperCsActiveUsers', label: 'Active users' },
+      { group: 'clientServer', id: 'wrapperCsShutdownHangProcesses', label: 'PID.NBF' },
       { group: 'clientServer', id: 'wrapperCsServerInfos', label: 'Server information' },
       { group: 'clientServer', id: 'wrapperCsServerStats', label: 'Server statistics' },
       { group: 'clientServer', id: 'wrapperCsSharedHandleTables', label: 'Shared handle tables' },
@@ -38,6 +41,10 @@
     let globalNotesIniPath = '';
     let globalProcessListRows = [];
     let globalProcessListRawText = '';
+    let globalActiveUserRows = [];
+    let globalActiveUsersRawText = '';
+    let globalShutdownHangProcessRows = [];
+    let globalShutdownHangProcessRawText = '';
     let globalMemoryItems = [];
     let globalServerInfoItems = [];
     let globalServerStatsData = { categories: {}, totalCount: 0, rawText: '' };
@@ -482,6 +489,9 @@
     window.setStackViewMode = setStackViewMode;
     window.copyPass2StackDump = copyPass2StackDump;
     window.setNsdPreviewSections = setNsdPreviewSections;
+    window.analyzePendingNsd = analyzePendingNsd;
+    window.toggleNsdMetadata = toggleNsdMetadata;
+    window.toggleBannerFatalStack = toggleBannerFatalStack;
 
     window.addEventListener('DOMContentLoaded', () => {
       setupFileHandlers();
@@ -535,7 +545,7 @@
       reader.onload = (e) => {
         const text = e.target.result;
         setTimeout(() => {
-          processRawNSD(text, file.name);
+          prepareNsdAnalysis(text, file.name);
         }, 150);
       };
       reader.onerror = () => {
@@ -566,10 +576,46 @@
         nsdShowToast('Please paste log content first', 'error');
         return;
       }
-      showLoader('Evaluating pasted NSD text...');
+      showLoader('Checking the NSD type...');
       setTimeout(() => {
-        processRawNSD(input, 'manual_paste.log');
+        prepareNsdAnalysis(input, 'manual_paste.log');
       }, 150);
+    }
+
+    function prepareNsdAnalysis(text, sourceName = 'NSD Log') {
+      try {
+        const metadata = extractMetadata(text, sourceName);
+        const conditionType = detectNsdConditionType(text, metadata);
+        currentPendingNsd = { text, sourceName, conditionType };
+        currentAnalysisData = null;
+        nsdRawContent = null;
+
+        renderNsdMetadata(metadata);
+        highlightFlowchartBranch(conditionType);
+        document.getElementById('analysisResultsContent').classList.add('hidden');
+        document.getElementById('nsdAnalyzeControls').classList.remove('hidden');
+        document.getElementById('nsdPreviewSectionSelector').open = true;
+        hideLoader();
+      } catch (err) {
+        console.error(err);
+        document.getElementById('uploadView').classList.remove('hidden');
+        document.getElementById('loaderView').classList.add('hidden');
+        document.getElementById('resultsView').classList.add('hidden');
+        document.getElementById('btnNewUpload').classList.add('hidden');
+        nsdShowToast('Error detecting NSD type: ' + err.message, 'error');
+      }
+    }
+
+    function analyzePendingNsd() {
+      if (!currentPendingNsd) {
+        nsdShowToast('Upload or paste an NSD before starting the analysis.', 'error');
+        return;
+      }
+      document.getElementById('nsdAnalyzeControls').classList.add('hidden');
+      showLoader('Analyzing the NSD and building diagnostic results...');
+      setTimeout(() => {
+        processRawNSD(currentPendingNsd.text, currentPendingNsd.sourceName);
+      }, 50);
     }
 
     function processRawNSD(text, sourceName = 'NSD Log') {
@@ -579,11 +625,15 @@
         nsdRawContent = text;
         nsdThreadTaskMap = {};
         renderAnalysis(parsed);
+        document.getElementById('analysisResultsContent').classList.remove('hidden');
+        document.getElementById('nsdAnalyzeControls').classList.add('hidden');
+        currentPendingNsd = null;
         hideLoader();
         nsdShowToast('Analysis completed successfully!', 'success');
       } catch (err) {
         console.error(err);
         hideLoader();
+        document.getElementById('nsdAnalyzeControls').classList.remove('hidden');
         nsdShowToast('Error analyzing log: ' + err.message, 'error');
       }
     }
@@ -661,6 +711,7 @@
 
     function resetToUpload() {
       currentAnalysisData = null;
+      currentPendingNsd = null;
       nsdRawContent = null;
       nsdThreadTaskMap = {};
       globalCollectionsList = [];
@@ -670,6 +721,10 @@
       globalNotesIniPath = '';
       globalProcessListRows = [];
       globalProcessListRawText = '';
+      globalActiveUserRows = [];
+      globalActiveUsersRawText = '';
+      globalShutdownHangProcessRows = [];
+      globalShutdownHangProcessRawText = '';
       globalMemoryItems = [];
       globalServerInfoItems = [];
       globalServerStatsData = { categories: {}, totalCount: 0, rawText: '' };
@@ -681,14 +736,66 @@
       currentCollectionsScope = 'process';
       currentActiveDebugPlan = null;
       filterCatalogTable();
+      document.querySelectorAll('#nsdPreviewSectionSelector input[type="checkbox"]').forEach(checkbox => {
+        checkbox.checked = true;
+        applyNsdPreviewSectionVisibility(checkbox);
+      });
       document.querySelectorAll('#resultsView [id^="content-sec"], #resultsView [id^="table-sec"]').forEach(element => {
         element.textContent = '';
       });
+      document.querySelectorAll('#resultsView [id^="badge-sec"]').forEach(element => {
+        element.textContent = '';
+      });
+      ['metaServer', 'metaVersion', 'metaPlatform', 'metaTime', 'metaNsdKind', 'lndProcName', 'lndProcPid', 'lndThreadId',
+        'verdictTitle', 'verdictSummary', 'bannerFatalStack', 'badgeIncidentType', 'badgeSeverity', 'badgeProcess',
+        'badgeCrashArgs', 'bannerFatalStackBadge', 'bannerFatalStackThreadSignature'].forEach(id => {
+        const element = document.getElementById(id);
+        if (element) element.textContent = '';
+      });
+      const metaAnalyzer = document.getElementById('metaAnalyzer');
+      if (metaAnalyzer) metaAnalyzer.textContent = '--';
+      const headerAnalyzerBadge = document.getElementById('headerAnalyzerBadge');
+      if (headerAnalyzerBadge) headerAnalyzerBadge.classList.add('hidden');
+      ['hangSuggestionBox', 'shutdownHangSuggestionBox', 'abtermSuggestionBox', 'bannerFatalStackContainer'].forEach(id => {
+        document.getElementById(id)?.classList.add('hidden');
+      });
+      highlightFlowchartBranch(null);
+      const executiveBanner = document.getElementById('executiveBanner');
+      if (executiveBanner) {
+        executiveBanner.className = 'rounded-2xl border p-6 relative overflow-hidden transition shadow-xl';
+      }
+      const verdictIcon = document.getElementById('verdictIconContainer');
+      if (verdictIcon) {
+        verdictIcon.className = 'w-12 h-12 rounded-2xl flex items-center justify-center text-2xl flex-shrink-0 mt-0.5 shadow-sm';
+        verdictIcon.innerHTML = '';
+      }
+      document.getElementById('badgeCrashArgs')?.classList.add('hidden');
+      document.getElementById('headerAnalyzerText')?.replaceChildren();
+      document.getElementById('headerAnalyzerBadge')?.classList.add('hidden');
+      document.getElementById('headerAnalyzerIcon')?.classList.remove('fa-brands', 'fa-linux', 'fa-windows', 'fa-apple', 'fa-sun');
+      const nsdMetadataContent = document.getElementById('nsdMetadataContent');
+      const btnToggleNsdMetadata = document.getElementById('btnToggleNsdMetadata');
+      if (nsdMetadataContent && btnToggleNsdMetadata) {
+        nsdMetadataContent.classList.remove('hidden');
+        btnToggleNsdMetadata.setAttribute('aria-expanded', 'true');
+        document.getElementById('toggleNsdMetadataLabel').textContent = 'Collapse';
+        document.getElementById('toggleNsdMetadataIcon').classList.remove('rotate-180');
+      }
+      const bannerStackContent = document.getElementById('bannerFatalStackContent');
+      const btnToggleBannerFatalStack = document.getElementById('btnToggleBannerFatalStack');
+      if (bannerStackContent && btnToggleBannerFatalStack) {
+        bannerStackContent.classList.remove('hidden');
+        btnToggleBannerFatalStack.setAttribute('aria-expanded', 'true');
+        document.getElementById('toggleBannerFatalStackLabel').textContent = 'Collapse';
+        document.getElementById('toggleBannerFatalStackIcon').classList.remove('rotate-180');
+      }
       const rawLogInput = document.getElementById('rawLogInput');
       if (rawLogInput) rawLogInput.value = '';
       document.getElementById('uploadView').classList.remove('hidden');
       document.getElementById('loaderView').classList.add('hidden');
       document.getElementById('resultsView').classList.add('hidden');
+      document.getElementById('analysisResultsContent').classList.add('hidden');
+      document.getElementById('nsdAnalyzeControls').classList.remove('hidden');
       document.getElementById('btnNewUpload').classList.add('hidden');
       document.getElementById('fileInput').value = '';
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -738,17 +845,55 @@
       }
     }
 
-    function renderAnalysis(data) {
-      document.getElementById('lndProcName').innerText = data.faultProcess || '';
-      document.getElementById('lndProcPid').innerText = data.processPid || '';
-      document.getElementById('lndThreadId').innerText = data.threadId || '';
+    function highlightFlowchartBranch(conditionType) {
+      const branchStyles = {
+        CRASH: ['flowBranchCrash', 'p-3 rounded-xl border border-rose-500 bg-slate-800 flex flex-col items-center text-center ring-2 ring-rose-400 opacity-100 shadow-lg'],
+        HANG: ['flowBranchHang', 'p-3 rounded-xl border border-amber-500 bg-slate-800 flex flex-col items-center text-center ring-2 ring-amber-400 opacity-100 shadow-lg'],
+        SHUTDOWNHANG: ['flowBranchShutdownHang', 'p-3 rounded-xl border border-purple-500 bg-slate-800 flex flex-col items-center text-center ring-2 ring-purple-400 opacity-100 shadow-lg'],
+        ABTERM: ['flowBranchAbterm', 'p-3 rounded-xl border border-blue-500 bg-slate-800 flex flex-col items-center text-center ring-2 ring-blue-400 opacity-100 shadow-lg']
+      };
+      const defaultClassName = 'p-3 rounded-xl border border-slate-800 bg-slate-900/50 flex flex-col items-center text-center opacity-40';
+      const activeBranch = branchStyles[conditionType];
 
-      document.getElementById('metaServer').innerText = data.metadata.serverName || '--';
-      document.getElementById('metaVersion').innerText = data.metadata.dominoVersion || '--';
-      document.getElementById('metaPlatform').innerText = data.metadata.platform || '--';
-      document.getElementById('metaTime').innerText = data.metadata.incidentTime || '--';
-      document.getElementById('metaNsdKind').innerText = data.metadata.triggerMode || data.metadata.command || '--';
+      Object.values(branchStyles).forEach(([id]) => {
+        const branch = document.getElementById(id);
+        if (branch) branch.className = defaultClassName;
+      });
 
+      if (activeBranch) {
+        const branch = document.getElementById(activeBranch[0]);
+        if (branch) branch.className = activeBranch[1];
+      }
+    }
+
+    function toggleExpandablePanel(buttonId, contentId, labelId, iconId) {
+      const button = document.getElementById(buttonId);
+      const content = document.getElementById(contentId);
+      const label = document.getElementById(labelId);
+      const icon = document.getElementById(iconId);
+      if (!button || !content || !label || !icon) return;
+
+      const isExpanded = button.getAttribute('aria-expanded') === 'true';
+      button.setAttribute('aria-expanded', String(!isExpanded));
+      content.classList.toggle('hidden', isExpanded);
+      label.textContent = isExpanded ? 'Expand' : 'Collapse';
+      icon.classList.toggle('rotate-180', isExpanded);
+    }
+
+    function toggleNsdMetadata() {
+      toggleExpandablePanel('btnToggleNsdMetadata', 'nsdMetadataContent', 'toggleNsdMetadataLabel', 'toggleNsdMetadataIcon');
+    }
+
+    function toggleBannerFatalStack() {
+      toggleExpandablePanel('btnToggleBannerFatalStack', 'bannerFatalStackContent', 'toggleBannerFatalStackLabel', 'toggleBannerFatalStackIcon');
+    }
+
+    function renderNsdMetadata(metadata) {
+      document.getElementById('metaServer').innerText = metadata.serverName || '--';
+      document.getElementById('metaVersion').innerText = metadata.dominoVersion || '--';
+      document.getElementById('metaPlatform').innerText = metadata.platform || '--';
+      document.getElementById('metaTime').innerText = metadata.incidentTime || '--';
+      document.getElementById('metaNsdKind').innerText = metadata.triggerMode || metadata.command || '--';
       // Update Detected OS & Analyzer Engine Badges
       const elMetaAnalyzer = document.getElementById('metaAnalyzer');
       const elHeaderBadge = document.getElementById('headerAnalyzerBadge');
@@ -756,13 +901,21 @@
       const elHeaderText = document.getElementById('headerAnalyzerText');
 
       if (elMetaAnalyzer) {
-        elMetaAnalyzer.innerHTML = `<i class="${data.metadata.analyzerIcon || 'fa-solid fa-server'}"></i> <span>${nsdEscapeHtml(data.metadata.analyzerName || 'Generic Analyzer')}</span>`;
+        elMetaAnalyzer.innerHTML = `<i class="${metadata.analyzerIcon || 'fa-solid fa-server'}"></i> <span>${nsdEscapeHtml(metadata.analyzerName || 'Generic Analyzer')}</span>`;
       }
       if (elHeaderBadge && elHeaderText && elHeaderIcon) {
-        elHeaderText.innerText = data.metadata.analyzerName || 'Generic Analyzer';
-        elHeaderIcon.className = data.metadata.analyzerIcon || 'fa-solid fa-server';
+        elHeaderText.innerText = metadata.analyzerName || 'Generic Analyzer';
+        elHeaderIcon.className = metadata.analyzerIcon || 'fa-solid fa-server';
         elHeaderBadge.classList.remove('hidden');
       }
+    }
+
+    function renderAnalysis(data) {
+      document.getElementById('lndProcName').innerText = data.faultProcess || '';
+      document.getElementById('lndProcPid').innerText = data.processPid || '';
+      document.getElementById('lndThreadId').innerText = data.threadId || '';
+
+      renderNsdMetadata(data.metadata);
 
       const banner = document.getElementById('executiveBanner');
       const icon = document.getElementById('verdictIconContainer');
@@ -787,19 +940,13 @@
         badgeArgs.classList.add('hidden');
       }
 
-      ['flowBranchCrash', 'flowBranchHang', 'flowBranchShutdownHang', 'flowBranchAbterm'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.className = 'p-3 rounded-xl border border-slate-800 bg-slate-900/50 flex flex-col items-center text-center opacity-40';
-      });
+      highlightFlowchartBranch(data.conditionType);
 
       document.getElementById('hangSuggestionBox').classList.add('hidden');
       document.getElementById('shutdownHangSuggestionBox').classList.add('hidden');
       document.getElementById('abtermSuggestionBox').classList.add('hidden');
 
       if (data.conditionType === 'CRASH') {
-        const branchEl = document.getElementById('flowBranchCrash');
-        branchEl.className = 'p-3 rounded-xl border border-rose-500 bg-slate-800 flex flex-col items-center text-center ring-2 ring-rose-400 opacity-100 shadow-lg';
-
         banner.className = 'rounded-2xl border p-6 relative overflow-hidden transition shadow-xl bg-rose-950/20 border-rose-800/80';
         icon.className = 'w-12 h-12 rounded-2xl flex items-center justify-center text-xl flex-shrink-0 bg-rose-500/20 text-rose-400 border border-rose-500/40';
         icon.innerHTML = '<i class="fa-solid fa-skull-crossbones"></i>';
@@ -811,9 +958,6 @@
         summary.innerText = `Identified Fatal Thread for ${data.faultProcess} (PID: ${data.processPid}, TID: ${data.threadId}). Displaying FATAL Thread call stack, MM/OS Memory Management, and Virtual Thread objects.`;
       }
       else if (data.conditionType === 'HANG') {
-        const branchEl = document.getElementById('flowBranchHang');
-        branchEl.className = 'p-3 rounded-xl border border-amber-500 bg-slate-800 flex flex-col items-center text-center ring-2 ring-amber-400 opacity-100 shadow-lg';
-
         banner.className = 'rounded-2xl border p-6 relative overflow-hidden transition shadow-xl bg-amber-950/20 border-amber-800/80';
         icon.className = 'w-12 h-12 rounded-2xl flex items-center justify-center text-xl flex-shrink-0 bg-amber-500/20 text-amber-400 border border-amber-500/40';
         icon.innerHTML = '<i class="fa-solid fa-hourglass-half"></i>';
@@ -827,9 +971,6 @@
         document.getElementById('hangSuggestionBox').classList.remove('hidden');
       }
       else if (data.conditionType === 'SHUTDOWNHANG') {
-        const branchEl = document.getElementById('flowBranchShutdownHang');
-        branchEl.className = 'p-3 rounded-xl border border-purple-500 bg-slate-800 flex flex-col items-center text-center ring-2 ring-purple-400 opacity-100 shadow-lg';
-
         banner.className = 'rounded-2xl border p-6 relative overflow-hidden transition shadow-xl bg-purple-950/20 border-purple-800/80';
         icon.className = 'w-12 h-12 rounded-2xl flex items-center justify-center text-xl flex-shrink-0 bg-purple-500/20 text-purple-400 border border-purple-500/40';
         icon.innerHTML = '<i class="fa-solid fa-power-off"></i>';
@@ -845,9 +986,6 @@
         document.getElementById('shutdownHangSuggestionBox').classList.remove('hidden');
       }
       else if (data.conditionType === 'ABTERM') {
-        const branchEl = document.getElementById('flowBranchAbterm');
-        branchEl.className = 'p-3 rounded-xl border border-blue-500 bg-slate-800 flex flex-col items-center text-center ring-2 ring-blue-400 opacity-100 shadow-lg';
-
         banner.className = 'rounded-2xl border p-6 relative overflow-hidden transition shadow-xl bg-blue-950/20 border-blue-800/80';
         icon.className = 'w-12 h-12 rounded-2xl flex items-center justify-center text-xl flex-shrink-0 bg-blue-500/20 text-blue-400 border border-blue-500/40';
         icon.innerHTML = '<i class="fa-solid fa-skull-crossbones"></i>';
@@ -1478,6 +1616,8 @@
       document.getElementById('content-secCsUserEnvironment').textContent = cs.userEnvironment || 'No User Environment';
 
       renderProcessListSection(cs.processList);
+      renderActiveUsersSection(cs.activeUsers);
+      renderShutdownHangProcessesSection(cs.shutdownHangProcesses);
 
       if (cs.serverInfos) {
         globalServerInfoItems = cs.serverInfos.items || [];
@@ -1700,6 +1840,7 @@
               <th class="p-2.5 whitespace-nowrap">PID</th>
               <th class="p-2.5 whitespace-nowrap">PPID</th>
               <th class="p-2.5 whitespace-nowrap">UID</th>
+              <th class="p-2.5 whitespace-nowrap">Active User</th>
               <th class="p-2.5 w-36 whitespace-nowrap">STIME</th>
               <th class="p-2.5 min-w-[260px]">COMMAND</th>
               <th class="p-2.5 text-center whitespace-nowrap">Status</th>
@@ -1723,6 +1864,7 @@
             <td class="p-2.5 font-mono text-[11px] font-bold ${isTarget ? 'text-rose-900' : 'text-slate-800'}">${nsdEscapeHtml(r.pid || '-')}</td>
             <td class="p-2.5 font-mono text-[11px] text-slate-600">${nsdEscapeHtml(r.ppid || '-')}</td>
             <td class="p-2.5 font-mono text-[11px] text-slate-700">${nsdEscapeHtml(r.uid || '-')}</td>
+            <td class="p-2.5 font-mono text-[11px] text-slate-700">${nsdEscapeHtml(r.activeUser || 'Unmatched')}</td>
             <td class="p-2.5 font-mono text-[11px] text-slate-700 whitespace-nowrap">${nsdEscapeHtml(r.stime || '-')}</td>
             <td class="p-2.5 font-mono text-[11px] text-slate-800 break-all select-text font-medium">${nsdEscapeHtml(r.command || r.raw || '-')}</td>
             <td class="p-2.5 text-center whitespace-nowrap">
@@ -1741,6 +1883,98 @@
 
     function setProcessListViewMode(mode) {
       toggleViewPair('table-secCsProcessList', 'content-secCsProcessList', 'btnProcListTable', 'btnProcListRaw', mode === 'table');
+    }
+
+    function renderActiveUsersSection(data) {
+      globalActiveUserRows = data?.rows || [];
+      globalActiveUsersRawText = data?.rawText || '';
+
+      const badge = document.getElementById('badge-secCsActiveUsers');
+      const raw = document.getElementById('content-secCsActiveUsers');
+      const table = document.getElementById('table-secCsActiveUsers');
+      if (badge) badge.innerText = `${globalActiveUserRows.length} users`;
+      if (raw) raw.innerText = globalActiveUsersRawText || 'No active users found in System Data -> Active Users.';
+      if (!table) return;
+
+      if (globalActiveUserRows.length === 0) {
+        table.innerHTML = `<div class="p-3 text-xs text-slate-500 bg-slate-50 rounded border border-slate-200">No active users were found.</div>`;
+        return;
+      }
+
+      let html = `
+        <table class="w-full text-left font-sans text-xs border border-slate-200 rounded-lg overflow-hidden">
+          <thead class="bg-teal-950 text-white font-medium text-[11px] uppercase tracking-wider">
+            <tr>
+              <th class="p-2.5 w-24">UID</th>
+              <th class="p-2.5">Name</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200 bg-white">
+      `;
+      globalActiveUserRows.forEach(user => {
+        html += `
+          <tr class="hover:bg-teal-50/40 transition">
+            <td class="p-2.5 font-mono text-[11px] font-semibold text-slate-800">${nsdEscapeHtml(user.uid)}</td>
+            <td class="p-2.5 font-mono text-[11px] text-slate-800 break-all">${nsdEscapeHtml(user.name)}</td>
+          </tr>
+        `;
+      });
+      table.innerHTML = `${html}</tbody></table>`;
+    }
+
+    function setActiveUsersViewMode(mode) {
+      toggleViewPair('table-secCsActiveUsers', 'content-secCsActiveUsers', 'btnActiveUsersTable', 'btnActiveUsersRaw', mode === 'table');
+    }
+
+    function renderShutdownHangProcessesSection(data) {
+      globalShutdownHangProcessRows = data?.rows || [];
+      globalShutdownHangProcessRawText = data?.rawText || '';
+
+      const badge = document.getElementById('badge-secCsShutdownHangProcesses');
+      const raw = document.getElementById('content-secCsShutdownHangProcesses');
+      const table = document.getElementById('table-secCsShutdownHangProcesses');
+      if (badge) badge.innerText = `${globalShutdownHangProcessRows.length} processes`;
+      if (raw) raw.innerText = globalShutdownHangProcessRawText || 'No pid.nbf data found in System Data -> Environment.';
+      if (!table) return;
+
+      if (globalShutdownHangProcessRows.length === 0) {
+        table.innerHTML = `<div class="p-3 text-xs text-slate-500 bg-slate-50 rounded border border-slate-200">No processes with a value of 1 were found in pid.nbf.</div>`;
+        return;
+      }
+
+      const rows = globalShutdownHangProcessRows;
+      let html = `
+        <table class="w-full text-left font-sans text-xs border border-slate-200 rounded-lg overflow-hidden">
+          <thead class="bg-teal-950 text-white font-medium text-[11px] uppercase tracking-wider">
+            <tr>
+              <th class="p-2.5">Process / Entry</th>
+              <th class="p-2.5 text-center w-24">Value</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200 bg-white">
+      `;
+
+      rows.forEach(row => {
+        html += `
+          <tr class="hover:bg-teal-50/40 transition">
+            <td class="p-2.5 font-mono text-[11px] text-slate-800 break-all select-text">${nsdEscapeHtml(row.process)}</td>
+            <td class="p-2.5 text-center font-mono text-[11px] font-bold text-teal-800">${nsdEscapeHtml(row.value)}</td>
+          </tr>
+        `;
+      });
+
+      html += `</tbody></table>`;
+      table.innerHTML = html;
+    }
+
+    function setShutdownHangProcessesViewMode(mode) {
+      toggleViewPair(
+        'table-secCsShutdownHangProcesses',
+        'content-secCsShutdownHangProcesses',
+        'btnShutdownHangProcessesTable',
+        'btnShutdownHangProcessesRaw',
+        mode === 'table'
+      );
     }
 
     function renderServerInfoTable(items) {
@@ -2245,18 +2479,8 @@
       copyText(text, 'Cleaned Pass 2 stack dump copied to clipboard!');
     }
 
-    function parseNSD(text, sourceName) {
-      const meta = extractMetadata(text, sourceName);
-      const mmOsData = extractSharedOsFieldsFromMmOs(text);
-
-      // --- Precise Flowchart Branching Logic ---
-      // 1. Abterm: look for "has terminated abnormally" in the whole NSD.
+    function detectNsdConditionType(text, meta) {
       const hasAbterm = /has\s+terminated\s+abnormally/i.test(text);
-
-      // 3. NSD argument evaluation:
-      // - NSD is Crash: if NSD arguments contain a crash-trigger flag
-      // - NSD is Shutdown Hang: if the platform-specific NSD arguments contain -shutdownhang
-      // - Manual NSD: if there is no crash-trigger flag or no argument.
       const cmdArgs = (meta.arguments || '').trim();
       const fullCmd = (meta.command || '').trim();
       const isLinuxOrAix = /\b(?:Linux|AIX)\b/i.test(meta.platform);
@@ -2267,20 +2491,18 @@
       const hasCrashArgs = /-panicdirect\b|-crashpid\b|-crashtid\b|-crashtip\b/i.test(cmdArgs) ||
                            /-panicdirect\b|-crashpid\b|-crashtid\b|-crashtip\b/i.test(fullCmd);
 
-      let conditionType = 'HANG';
+      if (hasShutdownHang) return 'SHUTDOWNHANG';
+      if (hasUnixCrashArgs) return 'CRASH';
+      if (hasAbterm) return 'ABTERM';
+      if (hasCrashArgs) return 'CRASH';
+      return 'HANG';
+    }
 
-      if (hasShutdownHang) {
-        conditionType = 'SHUTDOWNHANG';
-      } else if (hasUnixCrashArgs) {
-        conditionType = 'CRASH';
-      } else if (hasAbterm) {
-        conditionType = 'ABTERM';
-      } else if (hasCrashArgs) {
-        conditionType = 'CRASH';
-      } else {
-        // Does not have -panicdirect, -crashpid, or -crashtid, or has no parameters in the argument
-        conditionType = 'HANG';
-      }
+    function parseNSD(text, sourceName) {
+      const meta = extractMetadata(text, sourceName);
+      const mmOsData = extractSharedOsFieldsFromMmOs(text);
+      const conditionType = detectNsdConditionType(text, meta);
+      const cmdArgs = (meta.arguments || '').trim();
 
       const windowsShutdownHangTargets =
         conditionType === 'SHUTDOWNHANG' && /\bWindows\b/i.test(meta.platform) ?
@@ -4205,12 +4427,16 @@
     function extractClientServerSections(text) {
       const notesIniData = extractNotesIniData(text);
       const processListRaw = extractDelimited(text, /(?:System\s+Data|OS\s+Data|System\s+Information|Notes\s+Data)\s*->\s*Process(?:es|\s*List)?|<@@\s*[-=]*\s*Processes\b|(?:Running\s+)?Process\s+List\s*::/i);
+      const activeUsers = parseActiveUsers(extractDelimited(text, /System\s+Data\s*->\s*Active\s+Users\b/i));
+      const activeUsersByUid = new Map(activeUsers.rows.map(user => [user.uid, user.name]));
 
       return {
         notesIni: notesIniData,
         lastLog: extractDelimited(text, /Last\s+Console\s+Log\s+Messages/i),
         memory: parseKeyValueSection(extractDelimited(text, /Notes\s+Memory\s*->\s*Usage\s+Summary|Memory\s+Usage/i)),
-        processList: parseProcessList(processListRaw),
+        processList: parseProcessList(processListRaw, activeUsersByUid),
+        activeUsers,
+        shutdownHangProcesses: parsePidNbfSection(extractDelimited(text, /System\s+Data\s*->\s*Environment\s*->\s*[^@\r\n]*\bpid\.nbf\b/i)),
         localDisks: extractDelimited(text, /System\s+Data\s*->\s*Local\s+Disks/i) || 'No Disk Information',
         systemInfo: extractDelimited(text, /System\s+Data\s*->\s*System\s+Info/i) || 'No System Information',
         userEnvironment: extractDelimited(text, /System\s+Data\s*->\s*Environment\s*->\s*User\s+Environment/i) || 'No User Environment',
@@ -4394,7 +4620,51 @@
       return { items, rawText: raw };
     }
 
-    function parseProcessList(raw) {
+    function parsePidNbfSection(raw) {
+      if (!raw) return { rows: [], rawText: '' };
+      const rows = [];
+
+      raw.split(/\r?\n/).forEach(line => {
+        const trimmed = line.trim();
+        if (!trimmed || /^[-=]{3,}/.test(trimmed) || /^<@@|^@@>|^###/.test(trimmed)) return;
+        let process = '';
+        let value = '';
+        const keyValueMatch = trimmed.match(/^(.+?)\s*[:=]\s*([01])\s*$/);
+        if (keyValueMatch) {
+          process = keyValueMatch[1].trim();
+          value = keyValueMatch[2];
+        } else {
+          const trailingValueMatch = trimmed.match(/^(.+?)(?:\s+|[,;|\t]+)([01])$/);
+          const leadingValueMatch = trimmed.match(/^([01])(?:\s+|[,;|\t]+)(.+)$/);
+          const match = trailingValueMatch || leadingValueMatch;
+          if (!match) return;
+          process = trailingValueMatch ? match[1].trim() : match[2].trim();
+          value = trailingValueMatch ? match[2] : match[1];
+        }
+
+        if (value === '1' && process) rows.push({ process, value, raw: trimmed });
+      });
+
+      return { rows, rawText: raw };
+    }
+
+    function parseActiveUsers(raw) {
+      if (!raw) return { rows: [], rawText: '' };
+      const rows = [];
+      const seen = new Set();
+      raw.split(/\r?\n/).forEach(line => {
+        const trimmed = line.trim();
+        if (!trimmed || /^[-=]{3,}/.test(trimmed) || /^<@@|^@@>|^###/.test(trimmed)) return;
+        if (/^\s*UID\s+Name\b/i.test(line)) return;
+        const match = trimmed.match(/^(\d+)\s+(.+?)\s*$/);
+        if (!match || seen.has(match[1])) return;
+        seen.add(match[1]);
+        rows.push({ uid: match[1], name: match[2], raw: line });
+      });
+      return { rows, rawText: raw };
+    }
+
+    function parseProcessList(raw, activeUsersByUid = new Map()) {
       if (!raw) return { rows: [], rawText: '' };
       const rows = [];
       const lines = raw.split(/\r?\n/);
@@ -4425,6 +4695,39 @@
         let uid = '-';
         let stime = '-';
         let command = '';
+
+        const windowsMatch = work.match(/^([0-9a-f]+)\s+([0-9a-f]+)\s+(\d+)\s+(.+)$/i);
+        if (windowsMatch) {
+          pid = windowsMatch[1];
+          ppid = windowsMatch[2];
+          uid = windowsMatch[3];
+          const remainder = windowsMatch[4].trim();
+          const timedCommand = remainder.match(/^((?:\d{1,2}\/\d{1,2}\s+)?\d{1,2}:\d{2}:\d{2})\s+(.+)$/);
+          if (timedCommand) {
+            stime = timedCommand[1];
+            command = timedCommand[2];
+          } else {
+            const unknownTimeCommand = remainder.match(/^(\?\?\?|N\/A)\s+(.+)$/i);
+            if (unknownTimeCommand) {
+              stime = unknownTimeCommand[1];
+              command = unknownTimeCommand[2];
+            } else {
+              command = remainder;
+            }
+          }
+
+          rows.push({
+            info,
+            pid,
+            ppid,
+            uid,
+            activeUser: activeUsersByUid.get(uid) || '',
+            stime,
+            command: command || trimmed,
+            raw: line
+          });
+          continue;
+        }
 
         // Form 1: Standard Windows / PID-first format (e.g. 71794 1004 SYSTEM 03/30 03:00:00 ["..."])
         const numFirstMatch = work.match(/^(\d+)\s+(\d+|-)\s+(.+)$/);
@@ -4510,6 +4813,7 @@
           pid,
           ppid,
           uid,
+          activeUser: activeUsersByUid.get(uid) || '',
           stime,
           command: command || trimmed,
           raw: line
