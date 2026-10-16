@@ -600,7 +600,7 @@
         console.error(err);
         document.getElementById('uploadView').classList.remove('hidden');
         document.getElementById('loaderView').classList.add('hidden');
-        document.getElementById('resultsView').classList.add('hidden');
+        document.getElementById('resultsView').classList.add('nsd-hidden');
         document.getElementById('btnNewUpload').classList.add('hidden');
         nsdShowToast('Error detecting NSD type: ' + err.message, 'error');
       }
@@ -640,7 +640,7 @@
 
     function showLoader(statusText) {
       document.getElementById('uploadView').classList.add('hidden');
-      document.getElementById('resultsView').classList.add('hidden');
+      document.getElementById('resultsView').classList.add('nsd-hidden');
       const loader = document.getElementById('loaderView');
       loader.classList.remove('hidden');
       if (statusText) {
@@ -650,7 +650,7 @@
 
     function hideLoader() {
       document.getElementById('loaderView').classList.add('hidden');
-      document.getElementById('resultsView').classList.remove('hidden');
+      document.getElementById('resultsView').classList.remove('nsd-hidden');
       document.getElementById('btnNewUpload').classList.remove('hidden');
     }
 
@@ -762,11 +762,11 @@
       highlightFlowchartBranch(null);
       const executiveBanner = document.getElementById('executiveBanner');
       if (executiveBanner) {
-        executiveBanner.className = 'rounded-2xl border p-6 relative overflow-hidden transition shadow-xl';
+        executiveBanner.className = 'nsd-verdict';
       }
       const verdictIcon = document.getElementById('verdictIconContainer');
       if (verdictIcon) {
-        verdictIcon.className = 'w-12 h-12 rounded-2xl flex items-center justify-center text-2xl flex-shrink-0 mt-0.5 shadow-sm';
+        verdictIcon.className = 'nsd-verdict-icon';
         verdictIcon.innerHTML = '';
       }
       document.getElementById('badgeCrashArgs')?.classList.add('hidden');
@@ -793,7 +793,7 @@
       if (rawLogInput) rawLogInput.value = '';
       document.getElementById('uploadView').classList.remove('hidden');
       document.getElementById('loaderView').classList.add('hidden');
-      document.getElementById('resultsView').classList.add('hidden');
+      document.getElementById('resultsView').classList.add('nsd-hidden');
       document.getElementById('analysisResultsContent').classList.add('hidden');
       document.getElementById('nsdAnalyzeControls').classList.remove('hidden');
       document.getElementById('btnNewUpload').classList.add('hidden');
@@ -847,22 +847,21 @@
 
     function highlightFlowchartBranch(conditionType) {
       const branchStyles = {
-        CRASH: ['flowBranchCrash', 'p-3 rounded-xl border border-rose-500 bg-slate-800 flex flex-col items-center text-center ring-2 ring-rose-400 opacity-100 shadow-lg'],
-        HANG: ['flowBranchHang', 'p-3 rounded-xl border border-amber-500 bg-slate-800 flex flex-col items-center text-center ring-2 ring-amber-400 opacity-100 shadow-lg'],
-        SHUTDOWNHANG: ['flowBranchShutdownHang', 'p-3 rounded-xl border border-purple-500 bg-slate-800 flex flex-col items-center text-center ring-2 ring-purple-400 opacity-100 shadow-lg'],
-        ABTERM: ['flowBranchAbterm', 'p-3 rounded-xl border border-blue-500 bg-slate-800 flex flex-col items-center text-center ring-2 ring-blue-400 opacity-100 shadow-lg']
+        CRASH: ['flowBranchCrash', 'crash'],
+        HANG: ['flowBranchHang', 'hang'],
+        SHUTDOWNHANG: ['flowBranchShutdownHang', 'shutdown'],
+        ABTERM: ['flowBranchAbterm', 'abterm']
       };
-      const defaultClassName = 'p-3 rounded-xl border border-slate-800 bg-slate-900/50 flex flex-col items-center text-center opacity-40';
       const activeBranch = branchStyles[conditionType];
 
       Object.values(branchStyles).forEach(([id]) => {
         const branch = document.getElementById(id);
-        if (branch) branch.className = defaultClassName;
+        if (branch) branch.className = 'nsd-flow-branch';
       });
 
       if (activeBranch) {
         const branch = document.getElementById(activeBranch[0]);
-        if (branch) branch.className = activeBranch[1];
+        if (branch) branch.className = `nsd-flow-branch nsd-flow-branch--${activeBranch[1]}`;
       }
     }
 
@@ -947,23 +946,23 @@
       document.getElementById('abtermSuggestionBox').classList.add('hidden');
 
       if (data.conditionType === 'CRASH') {
-        banner.className = 'rounded-2xl border p-6 relative overflow-hidden transition shadow-xl bg-rose-950/20 border-rose-800/80';
-        icon.className = 'w-12 h-12 rounded-2xl flex items-center justify-center text-xl flex-shrink-0 bg-rose-500/20 text-rose-400 border border-rose-500/40';
+        banner.className = 'nsd-verdict nsd-verdict--crash';
+        icon.className = 'nsd-verdict-icon nsd-verdict-icon--crash';
         icon.innerHTML = '<i class="fa-solid fa-skull-crossbones"></i>';
-        badgeType.className = 'text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider bg-rose-500 text-white';
+        badgeType.className = 'nsd-badge nsd-badge--crash';
         badgeType.innerText = 'NSD TYPE: CRASH';
-        badgeSev.className = 'text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider bg-rose-900/60 text-rose-200 border border-rose-700';
+        badgeSev.className = 'nsd-badge nsd-badge--severity-critical';
         badgeSev.innerText = 'CRITICAL SEVERITY';
         title.innerText = `Fatal Thread Crash in ${data.faultProcess}`;
         summary.innerText = `Identified Fatal Thread for ${data.faultProcess} (PID: ${data.processPid}, TID: ${data.threadId}). Displaying FATAL Thread call stack, MM/OS Memory Management, and Virtual Thread objects.`;
       }
       else if (data.conditionType === 'HANG') {
-        banner.className = 'rounded-2xl border p-6 relative overflow-hidden transition shadow-xl bg-amber-950/20 border-amber-800/80';
-        icon.className = 'w-12 h-12 rounded-2xl flex items-center justify-center text-xl flex-shrink-0 bg-amber-500/20 text-amber-400 border border-amber-500/40';
+        banner.className = 'nsd-verdict nsd-verdict--hang';
+        icon.className = 'nsd-verdict-icon nsd-verdict-icon--hang';
         icon.innerHTML = '<i class="fa-solid fa-hourglass-half"></i>';
-        badgeType.className = 'text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider bg-amber-500 text-slate-950';
+        badgeType.className = 'nsd-badge nsd-badge--hang';
         badgeType.innerText = 'NSD TYPE: MANUAL NSD';
-        badgeSev.className = 'text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider bg-amber-900/60 text-amber-200 border border-amber-700';
+        badgeSev.className = 'nsd-badge nsd-badge--severity-high';
         badgeSev.innerText = 'HIGH SEVERITY';
         title.innerText = data.faultProcess ? `Manual NSD in ${data.faultProcess}` : 'Manual NSD';
         summary.innerText = `No crash-trigger argument was found in the uploaded NSD. Longest call stack identified in ${data.faultProcess || 'system'}. Flowchart action: Gather console.log and enable semdebug.`;
@@ -971,12 +970,12 @@
         document.getElementById('hangSuggestionBox').classList.remove('hidden');
       }
       else if (data.conditionType === 'SHUTDOWNHANG') {
-        banner.className = 'rounded-2xl border p-6 relative overflow-hidden transition shadow-xl bg-purple-950/20 border-purple-800/80';
-        icon.className = 'w-12 h-12 rounded-2xl flex items-center justify-center text-xl flex-shrink-0 bg-purple-500/20 text-purple-400 border border-purple-500/40';
+        banner.className = 'nsd-verdict nsd-verdict--shutdown';
+        icon.className = 'nsd-verdict-icon nsd-verdict-icon--shutdown';
         icon.innerHTML = '<i class="fa-solid fa-power-off"></i>';
-        badgeType.className = 'text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider bg-purple-500 text-white';
+        badgeType.className = 'nsd-badge nsd-badge--shutdown';
         badgeType.innerText = 'NSD: SHUTDOWN HANG';
-        badgeSev.className = 'text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider bg-purple-900/60 text-purple-200 border border-purple-700';
+        badgeSev.className = 'nsd-badge nsd-badge--severity-high';
         badgeSev.innerText = 'HIGH SEVERITY';
         title.innerText = data.faultProcess ? `Shutdown Hang in ${data.faultProcess}` : 'NSD is Shutdown Hang';
         const argumentSource = /\b(?:Linux|AIX)\b/i.test(data.metadata.platform) ? 'Linux/AIX input arguments' :
@@ -986,12 +985,12 @@
         document.getElementById('shutdownHangSuggestionBox').classList.remove('hidden');
       }
       else if (data.conditionType === 'ABTERM') {
-        banner.className = 'rounded-2xl border p-6 relative overflow-hidden transition shadow-xl bg-blue-950/20 border-blue-800/80';
-        icon.className = 'w-12 h-12 rounded-2xl flex items-center justify-center text-xl flex-shrink-0 bg-blue-500/20 text-blue-400 border border-blue-500/40';
+        banner.className = 'nsd-verdict nsd-verdict--abterm';
+        icon.className = 'nsd-verdict-icon nsd-verdict-icon--abterm';
         icon.innerHTML = '<i class="fa-solid fa-skull-crossbones"></i>';
-        badgeType.className = 'text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider bg-blue-500 text-white';
+        badgeType.className = 'nsd-badge nsd-badge--abterm';
         badgeType.innerText = 'NSD: ABTERM (CRASH)';
-        badgeSev.className = 'text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider bg-rose-900/60 text-rose-200 border border-rose-700';
+        badgeSev.className = 'nsd-badge nsd-badge--severity-critical';
         badgeSev.innerText = 'CRITICAL SEVERITY';
         title.innerText = data.faultProcess ? `Abnormal Termination Crash in ${data.faultProcess}` : `Abnormal Process Termination (Abterm Crash)`;
         summary.innerText = data.faultProcess ?

@@ -1,0 +1,1158 @@
+/* Styles for the NSD analysis results view. Keep this file independent of the
+   Tailwind build so the results presentation can be edited directly. */
+#resultsView {
+  --nsd-bg: #f1f5f9;
+  --nsd-surface: #ffffff;
+  --nsd-surface-raised: #f8fafc;
+  --nsd-border: #cbd5e1;
+  --nsd-text: #1e293b;
+  --nsd-muted: #64748b;
+  --nsd-teal: #0f766e;
+  --nsd-amber: #b45309;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  color: var(--nsd-text);
+}
+
+#resultsView [class~="text-slate-400"].text-slate-400 {
+  color: #1e293b;
+}
+
+#resultsView.nsd-hidden,
+#resultsView .hidden {
+  display: none !important;
+}
+
+#resultsView > :first-child {
+  display: flex;
+  justify-content: flex-end;
+}
+
+#resultsView > :first-child button,
+#resultsView button {
+  font: inherit;
+  cursor: pointer;
+}
+
+#resultsView > :first-child button {
+  padding: 0.55rem 0.9rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.65rem;
+  background: #ffffff;
+  color: #334155;
+  transition: background-color 160ms ease, border-color 160ms ease, transform 160ms ease;
+}
+
+#resultsView > :first-child button:hover {
+  border-color: #94a3b8;
+  background: #f1f5f9;
+  transform: translateY(-1px);
+}
+
+#resultsView > :nth-child(2),
+#resultsView > #nsdMetadataCard,
+#resultsView > :nth-child(4) {
+  border: 1px solid var(--nsd-border);
+  border-radius: 1rem;
+  background: linear-gradient(145deg, var(--nsd-surface), var(--nsd-bg));
+  box-shadow: 0 12px 28px rgb(2 8 23 / 18%);
+}
+
+#resultsView > :nth-child(2) {
+  padding: 1.25rem;
+}
+
+#resultsView > :nth-child(2) > :first-child {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-bottom: 0.85rem;
+  color: #1e293b;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+#resultsView > :nth-child(2) > :first-child i {
+  color: #0f766e;
+  font-size: 0.9rem;
+}
+
+#resultsView > :nth-child(2) > :last-child {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+#resultsView .nsd-flow-branch,
+#resultsView #flowBranchCrash,
+#resultsView #flowBranchHang,
+#resultsView #flowBranchShutdownHang,
+#resultsView #flowBranchAbterm {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-width: 0;
+  min-height: 6.5rem;
+  padding: 0.8rem 0.65rem;
+  border: 0;
+  border-radius: 0.95rem;
+  background: var(--nsd-surface-raised);
+  color: var(--nsd-muted);
+  text-align: center;
+  opacity: 1;
+  transition: opacity 160ms ease, border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+
+#resultsView .nsd-flow-branch > span:first-child,
+#resultsView #flowBranchCrash > span:first-child,
+#resultsView #flowBranchHang > span:first-child,
+#resultsView #flowBranchShutdownHang > span:first-child,
+#resultsView #flowBranchAbterm > span:first-child {
+  display: block;
+  flex: 0 0 auto;
+  width: 0.8rem;
+  height: 0.8rem;
+  margin: 0 0 0.15rem;
+  border-radius: 50%;
+}
+
+#resultsView .nsd-flow-branch strong,
+#resultsView #flowBranchCrash strong,
+#resultsView #flowBranchHang strong,
+#resultsView #flowBranchShutdownHang strong,
+#resultsView #flowBranchAbterm strong {
+  color: #1e293b;
+  font-size: 0.82rem;
+  line-height: 1.3;
+}
+
+#resultsView .nsd-flow-branch > span:last-child,
+#resultsView #flowBranchCrash > span:last-child,
+#resultsView #flowBranchHang > span:last-child,
+#resultsView #flowBranchShutdownHang > span:last-child,
+#resultsView #flowBranchAbterm > span:last-child {
+  color: #64748b;
+  font-size: 0.68rem;
+  line-height: 1.4;
+}
+
+#resultsView #flowBranchCrash.nsd-flow-branch--crash {
+  background: #fff1f2;
+  box-shadow: none;
+}
+
+#resultsView #flowBranchHang.nsd-flow-branch--hang {
+  background: #eff6ff;
+  box-shadow: none;
+}
+
+#resultsView #flowBranchShutdownHang.nsd-flow-branch--shutdown {
+  background: #faf5ff;
+  box-shadow: none;
+}
+
+#resultsView #flowBranchAbterm.nsd-flow-branch--abterm {
+  background: #eff6ff;
+  box-shadow: none;
+}
+
+#resultsView #flowBranchCrash.nsd-flow-branch--crash,
+#resultsView #flowBranchHang.nsd-flow-branch--hang,
+#resultsView #flowBranchShutdownHang.nsd-flow-branch--shutdown,
+#resultsView #flowBranchAbterm.nsd-flow-branch--abterm {
+  border: 1px solid #000;
+}
+
+#resultsView #flowBranchHang > span:first-child {
+  background-color: #2563eb;
+}
+
+#resultsView #flowBranchCrash.nsd-flow-branch--crash strong,
+#resultsView #flowBranchHang.nsd-flow-branch--hang strong,
+#resultsView #flowBranchShutdownHang.nsd-flow-branch--shutdown strong,
+#resultsView #flowBranchAbterm.nsd-flow-branch--abterm strong {
+  color: #1e293b;
+}
+
+#resultsView #flowBranchCrash.nsd-flow-branch--crash > span:last-child,
+#resultsView #flowBranchHang.nsd-flow-branch--hang > span:last-child,
+#resultsView #flowBranchShutdownHang.nsd-flow-branch--shutdown > span:last-child,
+#resultsView #flowBranchAbterm.nsd-flow-branch--abterm > span:last-child {
+  color: #475569;
+}
+
+#resultsView #nsdMetadataCard {
+  padding: 1.25rem;
+}
+
+#resultsView #nsdMetadataCard > :first-child {
+  padding-bottom: 0.8rem;
+  border-bottom: 1px solid var(--nsd-border);
+}
+
+#resultsView #nsdMetadataCard h3,
+#resultsView #nsdPreviewSectionSelector legend {
+  letter-spacing: 0.08em;
+}
+
+#resultsView #nsdMetadataContent {
+  padding-top: 1rem;
+}
+
+#resultsView #nsdMetadataCard h3 {
+  color: #0369a1;
+}
+
+#resultsView #nsdMetadataCard #btnToggleNsdMetadata {
+  color: #475569;
+}
+
+#resultsView #nsdMetadataCard #btnToggleNsdMetadata:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+#resultsView #nsdMetadataContent > div {
+  border-color: #cbd5e1;
+}
+
+#resultsView #metaServer,
+#resultsView #metaVersion,
+#resultsView #metaPlatform,
+#resultsView #metaTime {
+  color: #1e293b;
+}
+
+#resultsView #metaAnalyzer {
+  color: #4338ca;
+}
+
+#resultsView #metaServer,
+#resultsView #metaVersion,
+#resultsView #metaPlatform,
+#resultsView #metaTime {
+  color: #1e293b;
+}
+
+#resultsView #metaAnalyzer i {
+  display: inline-block;
+  flex: 0 0 auto;
+  font-size: 0.9rem;
+  color: #4f46e5;
+}
+
+#resultsView #metaAnalyzer span {
+  color: #4338ca;
+}
+
+#resultsView #metaNsdKind,
+#resultsView #bannerFatalStackContent,
+#resultsView #bannerFatalStack {
+  font-family: "Roboto Mono", Consolas, monospace;
+}
+
+#resultsView #metaNsdKind {
+  padding: 0.8rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.7rem;
+  background: #f1f5f9;
+  color: #0f766e;
+  line-height: 1.65;
+}
+
+#resultsView > :nth-child(4) {
+  padding: 1.25rem;
+}
+
+#resultsView #nsdPreviewSectionSelector > summary {
+  color: var(--nsd-text);
+  cursor: pointer;
+}
+
+#resultsView #nsdPreviewSectionSelector fieldset {
+  min-width: 0;
+  padding: 0.9rem;
+  border: 1px solid var(--nsd-border);
+  border-radius: 0.8rem;
+  background: var(--nsd-surface-raised);
+  color: var(--nsd-text);
+}
+
+#resultsView #nsdPreviewSectionSelector fieldset label {
+  color: var(--nsd-text);
+}
+
+#resultsView #nsdPreviewSectionSelector fieldset input[type="checkbox"] {
+  accent-color: #d97706;
+}
+
+#resultsView #nsdPreviewSectionSelector legend {
+  padding: 0 0.35rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+#resultsView #nsdAnalyzeControls {
+  padding-top: 1rem;
+  border-top: 1px solid var(--nsd-border);
+}
+
+#resultsView #nsdAnalyzeControls button {
+  padding: 0.7rem 1.25rem;
+  border: 1px solid #d97706;
+  border-radius: 0.7rem;
+  background: #d97706;
+  color: #fff;
+  font-weight: 700;
+  transition: background-color 160ms ease, transform 160ms ease;
+}
+
+#resultsView #nsdAnalyzeControls button:hover {
+  background: #b45309;
+  transform: translateY(-1px);
+}
+
+#resultsView #analysisResultsContent {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+#resultsView #executiveBanner {
+  padding: 1.5rem;
+  border: 1px solid var(--nsd-border);
+  border-radius: 1rem;
+  overflow: hidden;
+  background: radial-gradient(ellipse at top right, rgb(20 184 166 / 12%), transparent 48%), var(--nsd-surface);
+  box-shadow: 0 18px 42px rgb(2 8 23 / 28%);
+}
+
+#resultsView #executiveBanner > div:first-child {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+  min-width: 0;
+}
+
+#resultsView #verdictIconContainer {
+  display: inline-flex;
+  flex: 0 0 2.75rem;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  margin-top: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.85rem;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+#resultsView #executiveBanner > div:first-child > div:last-child {
+  min-width: 0;
+}
+
+#resultsView #executiveBanner > div:first-child > div:last-child > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+#resultsView #badgeIncidentType,
+#resultsView #badgeSeverity,
+#resultsView #badgeProcess,
+#resultsView #badgeCrashArgs {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  min-height: 1.75rem;
+  line-height: 1.25;
+  white-space: normal;
+}
+
+#resultsView #badgeProcess {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+#resultsView #bannerFatalStackContainer {
+  /* width: 100%; */
+  min-width: 0;
+  margin-top: 1.25rem;
+  margin-right: 3.5rem;
+  margin-bottom: 1.25rem;
+  border-radius: 0.9rem;
+}
+
+#resultsView #bannerFatalStackContainer > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.7rem 0.85rem;
+}
+
+#resultsView #bannerFatalStackContainer > div:first-child > div:first-child,
+#resultsView #bannerFatalStackContainer > div:first-child > div:last-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+#resultsView #bannerFatalStackHeaderLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 1.5rem;
+  line-height: 1.35;
+}
+
+#resultsView #bannerFatalStackHeaderLabel i,
+#resultsView #bannerFatalStackThreadSignature,
+#resultsView #bannerFatalStackBadge,
+#resultsView #bannerFatalStackContainer button {
+  flex: 0 0 auto;
+}
+
+#resultsView #bannerFatalStackContainer button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 2.25rem;
+  white-space: nowrap;
+}
+
+#resultsView #bannerFatalStackContent {
+  width: 100%;
+  min-width: 0;
+  padding: 0.85rem;
+}
+
+#resultsView #bannerFatalStack {
+  margin: 0;
+  line-height: 1.6;
+}
+
+#resultsView #hangSuggestionBox,
+#resultsView #shutdownHangSuggestionBox,
+#resultsView #abtermSuggestionBox {
+  padding: 1.25rem;
+  border-radius: 1rem;
+  color: #334155;
+}
+
+#resultsView #hangSuggestionBox {
+  border: 1px solid var(--nsd-border);
+  background: linear-gradient(145deg, var(--nsd-surface), var(--nsd-bg));
+}
+
+#resultsView #shutdownHangSuggestionBox {
+  border: 1px solid #d8b4fe;
+  background: #faf5ff;
+}
+
+#resultsView #abtermSuggestionBox {
+  border: 1px solid #93c5fd;
+  background: #eff6ff;
+}
+
+#resultsView #hangSuggestionBox h3 { color: #1e293b; }
+#resultsView #shutdownHangSuggestionBox h3 { color: #7e22ce; }
+#resultsView #abtermSuggestionBox h3 { color: #1d4ed8; }
+
+#resultsView #hangSuggestionBox p,
+#resultsView #shutdownHangSuggestionBox p,
+#resultsView #abtermSuggestionBox p {
+  color: #475569;
+}
+
+#resultsView #hangSuggestionBox .grid > div {
+  border: 1px solid var(--nsd-border);
+  background: var(--nsd-surface-raised);
+}
+
+#resultsView #hangSuggestionBox .grid > div > span {
+  color: #1e293b;
+}
+
+#resultsView #hangSuggestionBox .grid > div p {
+  color: #1e293b;
+}
+
+#resultsView #shutdownHangSuggestionBox code {
+  color: #6b21a8;
+}
+
+#resultsView #abtermSuggestionBox > div {
+  border: 1px solid #bfdbfe;
+  background: #ffffff;
+}
+
+#resultsView #abtermSuggestionBox code {
+  color: #1d4ed8;
+}
+
+#resultsView #abtermSuggestionBox button {
+  border: 1px solid #93c5fd;
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+#resultsView #abtermSuggestionBox button:hover {
+  background: #bfdbfe;
+}
+
+#resultsView #executiveBanner #verdictTitle {
+  color: #0f172a;
+}
+
+#resultsView #executiveBanner #verdictSummary {
+  color: #475569;
+}
+
+#resultsView #executiveBanner #badgeProcess {
+  border-color: #cbd5e1;
+  background: #f1f5f9;
+  color: #334155;
+}
+
+#resultsView #tabContentDebug > div:first-child {
+  border-color: var(--nsd-border);
+  background: linear-gradient(145deg, var(--nsd-surface), var(--nsd-bg));
+  color: var(--nsd-text);
+}
+
+#resultsView #tabContentDebug > div:first-child > div:first-child > div:first-child {
+  border: 1px solid var(--nsd-border);
+  background: var(--nsd-surface-raised);
+  color: #334155;
+}
+
+#resultsView #tabContentDebug > div:first-child > div:first-child > div:last-child span:first-child {
+  color: #1e293b;
+}
+
+#resultsView #tabContentDebug > div:first-child > div:first-child > div:last-child span:last-child {
+  color: #475569;
+}
+
+#resultsView #tabContentDebug > div:first-child button {
+  border: 1px solid #cbd5e1;
+  background: #f1f5f9;
+  color: #334155;
+}
+
+#resultsView #tabContentDebug > div:first-child button:hover {
+  border-color: #94a3b8;
+  background: #e2e8f0;
+}
+
+#resultsView #tabContentDebug > div:first-child button i {
+  color: #0f766e;
+}
+
+#resultsView #btnNewUpload {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+}
+
+#resultsView #btnNewUpload:hover {
+  border-color: #94a3b8;
+  background: #f1f5f9;
+}
+
+#resultsView .lnd-tab-bar {
+  display: flex;
+  gap: 0.35rem;
+  overflow-x: auto;
+  border-bottom: 1px solid #cbd5e1;
+  background: #f8fafc;
+}
+
+#resultsView .lnd-tab-btn {
+  flex: 0 0 auto;
+  padding: 0.75rem 1rem;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: #475569;
+  font-size: 0.8rem;
+  font-weight: 700;
+  transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+
+#resultsView .lnd-tab-btn:hover {
+  background: #f1f5f9;
+  color: #312e81;
+}
+
+#resultsView .lnd-tab-btn.active {
+  border-bottom-color: #6d28d9;
+  background: #fff;
+  color: #4c1d95;
+}
+
+#resultsView [data-preview-section] > button {
+  min-height: 2.75rem;
+}
+
+#resultsView #wrapperMmOsStructure {
+  border-color: var(--nsd-border);
+  background: var(--nsd-surface);
+  box-shadow: none;
+}
+
+#resultsView #wrapperMmOsStructure > button {
+  background: var(--nsd-surface);
+  color: var(--nsd-text);
+}
+
+#resultsView #wrapperMmOsStructure > button:hover {
+  background: var(--nsd-surface-raised);
+}
+
+#resultsView #wrapperMmOsStructure > button > span:first-child {
+  color: var(--nsd-text);
+}
+
+#resultsView #wrapperMmOsStructure > button > span:first-child > span {
+  text-decoration: none;
+}
+
+#resultsView #wrapperMmOsStructure #badge-secMmOsStructure {
+  background: var(--nsd-surface-raised);
+  color: var(--nsd-muted);
+}
+
+.dark #resultsView #wrapperMmOsStructure,
+.dark #resultsView #wrapperMmOsStructure > button {
+  background: #172235;
+}
+
+#resultsView table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+#resultsView th,
+#resultsView td {
+  padding: 0.55rem 0.7rem;
+  border-bottom: 1px solid #e2e8f0;
+  text-align: left;
+  vertical-align: top;
+}
+
+#resultsView th {
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+#resultsView pre,
+#resultsView code {
+  overflow-wrap: anywhere;
+}
+
+#resultsView :focus-visible {
+  outline: 2px solid #2dd4bf;
+  outline-offset: 2px;
+}
+
+.dark #resultsView {
+  --nsd-bg: #0f172a;
+  --nsd-surface: #111827;
+  --nsd-surface-raised: #172235;
+  --nsd-border: #334155;
+  --nsd-text: #e2e8f0;
+  --nsd-muted: #94a3b8;
+  --nsd-teal: #5eead4;
+  --nsd-amber: #fbbf24;
+  color-scheme: dark;
+}
+
+.dark #resultsView [class~="text-slate-400"].text-slate-400 {
+  color: #94a3b8;
+}
+
+.dark #resultsView .lnd-tab-bar {
+  border-color: #334155;
+  background: #111827;
+}
+
+.dark #resultsView .lnd-tab-btn {
+  border-color: transparent;
+  color: #cbd5e1;
+}
+
+.dark #resultsView .lnd-tab-btn:hover {
+  background: #1e293b;
+  color: #f8fafc;
+}
+
+.dark #resultsView .lnd-tab-btn.active {
+  border-color: #475569;
+  border-bottom-color: #111827;
+  background: #111827;
+  color: #e9d5ff;
+  box-shadow: 0 -2px 8px rgb(0 0 0 / 20%);
+}
+
+.dark #resultsView #analysisResultsContent > :last-child,
+.dark #resultsView #tabContentThreadProcess,
+.dark #resultsView #tabContentClientServer,
+.dark #resultsView #tabContentDebug {
+  border-color: #334155;
+  background-color: #111827;
+  color: #e2e8f0;
+}
+
+.dark #resultsView #nsdMetadataCard h3 {
+  color: #7dd3fc;
+}
+
+.dark #resultsView #nsdMetadataCard #btnToggleNsdMetadata {
+  color: #cbd5e1;
+}
+
+.dark #resultsView #nsdMetadataCard #btnToggleNsdMetadata:hover {
+  background: #1e293b;
+  color: #ffffff;
+}
+
+.dark #resultsView #nsdMetadataContent > div {
+  border-color: #334155;
+}
+
+.dark #resultsView #metaServer,
+.dark #resultsView #metaVersion,
+.dark #resultsView #metaPlatform,
+.dark #resultsView #metaTime {
+  color: #f1f5f9;
+}
+
+.dark #resultsView #metaAnalyzer {
+  color: #a5b4fc;
+}
+
+.dark #resultsView #metaServer,
+.dark #resultsView #metaVersion,
+.dark #resultsView #metaPlatform,
+.dark #resultsView #metaTime {
+  color: #f1f5f9;
+}
+
+.dark #resultsView #metaAnalyzer i {
+  color: #818cf8;
+}
+
+.dark #resultsView #metaAnalyzer span {
+  color: #a5b4fc;
+}
+
+.dark #resultsView #nsdPreviewSectionSelector fieldset {
+  background: #172235;
+  color: #e2e8f0;
+}
+
+.dark #resultsView #nsdPreviewSectionSelector fieldset label {
+  color: #e2e8f0;
+}
+
+.dark #resultsView #nsdPreviewSectionSelector fieldset input[type="checkbox"] {
+  accent-color: #fbbf24;
+}
+
+.dark #resultsView > :nth-child(2),
+.dark #resultsView > #nsdMetadataCard,
+.dark #resultsView > :nth-child(4) {
+  border-color: #334155;
+  background: #111827;
+}
+
+.dark #resultsView > :nth-child(2) > :first-child {
+  color: #94a3b8;
+}
+
+.dark #resultsView > :nth-child(2) {
+  border-color: #263247;
+  background: #030817;
+}
+
+.dark #resultsView > :nth-child(2) > :first-child i {
+  color: #2dd4bf;
+}
+
+.dark #resultsView #flowBranchCrash,
+.dark #resultsView #flowBranchHang,
+.dark #resultsView #flowBranchShutdownHang,
+.dark #resultsView #flowBranchAbterm {
+  border: 0;
+  background: #080d1c;
+  color: #64748b;
+  opacity: 0.58;
+}
+
+.dark #resultsView #flowBranchCrash strong,
+.dark #resultsView #flowBranchHang strong,
+.dark #resultsView #flowBranchShutdownHang strong,
+.dark #resultsView #flowBranchAbterm strong {
+  color: #94a3b8;
+}
+
+.dark #resultsView #flowBranchCrash > span:last-child,
+.dark #resultsView #flowBranchHang > span:last-child,
+.dark #resultsView #flowBranchShutdownHang > span:last-child,
+.dark #resultsView #flowBranchAbterm > span:last-child {
+  color: #64748b;
+}
+
+.dark #resultsView #flowBranchCrash.nsd-flow-branch--crash {
+  background: #1e293b;
+  box-shadow: none;
+  opacity: 1;
+}
+
+.dark #resultsView #flowBranchHang.nsd-flow-branch--hang {
+  background: #1e293b;
+  box-shadow: none;
+  opacity: 1;
+}
+
+.dark #resultsView #flowBranchShutdownHang.nsd-flow-branch--shutdown {
+  background: #1e293b;
+  box-shadow: none;
+  opacity: 1;
+}
+
+.dark #resultsView #flowBranchAbterm.nsd-flow-branch--abterm {
+  background: #1e293b;
+  box-shadow: none;
+  opacity: 1;
+}
+
+.dark #resultsView #flowBranchCrash.nsd-flow-branch--crash,
+.dark #resultsView #flowBranchHang.nsd-flow-branch--hang,
+.dark #resultsView #flowBranchShutdownHang.nsd-flow-branch--shutdown,
+.dark #resultsView #flowBranchAbterm.nsd-flow-branch--abterm {
+  border: 0;
+}
+
+.dark #resultsView #flowBranchCrash.nsd-flow-branch--crash strong { color: #f8fafc; }
+.dark #resultsView #flowBranchHang.nsd-flow-branch--hang strong { color: #f8fafc; }
+.dark #resultsView #flowBranchShutdownHang.nsd-flow-branch--shutdown strong { color: #f8fafc; }
+.dark #resultsView #flowBranchAbterm.nsd-flow-branch--abterm strong { color: #f8fafc; }
+
+.dark #resultsView #flowBranchCrash.nsd-flow-branch--crash > span:last-child,
+.dark #resultsView #flowBranchHang.nsd-flow-branch--hang > span:last-child,
+.dark #resultsView #flowBranchShutdownHang.nsd-flow-branch--shutdown > span:last-child,
+.dark #resultsView #flowBranchAbterm.nsd-flow-branch--abterm > span:last-child {
+  color: #cbd5e1;
+}
+
+.dark #resultsView #btnNewUpload {
+  border-color: #334155;
+  background: #172235;
+  color: #e2e8f0;
+}
+
+.dark #resultsView #btnNewUpload:hover {
+  border-color: #475569;
+  background: #1e293b;
+}
+
+.dark #resultsView #metaNsdKind {
+  border-color: #334155;
+  background: #080e18;
+  color: #5eead4;
+}
+
+.dark #resultsView #hangSuggestionBox,
+.dark #resultsView #shutdownHangSuggestionBox,
+.dark #resultsView #abtermSuggestionBox {
+  color: #e2e8f0;
+}
+
+.dark #resultsView #hangSuggestionBox {
+  border-color: #334155;
+  background: linear-gradient(145deg, var(--nsd-surface), var(--nsd-bg));
+}
+
+.dark #resultsView #shutdownHangSuggestionBox {
+  border-color: rgb(168 85 247 / 45%);
+  background: rgb(88 28 135 / 18%);
+}
+
+.dark #resultsView #abtermSuggestionBox {
+  border-color: rgb(59 130 246 / 45%);
+  background: rgb(30 58 138 / 18%);
+}
+
+.dark #resultsView #hangSuggestionBox h3 { color: #e2e8f0; }
+.dark #resultsView #shutdownHangSuggestionBox h3 { color: #d8b4fe; }
+.dark #resultsView #abtermSuggestionBox h3 { color: #93c5fd; }
+
+.dark #resultsView #hangSuggestionBox p,
+.dark #resultsView #shutdownHangSuggestionBox p,
+.dark #resultsView #abtermSuggestionBox p {
+  color: #cbd5e1;
+}
+
+.dark #resultsView #hangSuggestionBox .grid > div,
+.dark #resultsView #abtermSuggestionBox > div {
+  border-color: rgb(148 163 184 / 25%);
+  background: rgb(2 6 23 / 55%);
+}
+
+.dark #resultsView #hangSuggestionBox .grid > div > span {
+  color: #e2e8f0;
+}
+
+.dark #resultsView #hangSuggestionBox .grid > div p {
+  color: #94a3b8;
+}
+
+.dark #resultsView #shutdownHangSuggestionBox code {
+  color: #e9d5ff;
+}
+
+.dark #resultsView #abtermSuggestionBox code {
+  color: #93c5fd;
+}
+
+.dark #resultsView #abtermSuggestionBox button {
+  border-color: rgb(59 130 246 / 45%);
+  background: rgb(30 64 175 / 45%);
+  color: #bfdbfe;
+}
+
+.dark #resultsView #abtermSuggestionBox button:hover {
+  background: rgb(30 64 175 / 70%);
+}
+
+.dark #resultsView #executiveBanner #verdictTitle {
+  color: #f8fafc;
+}
+
+.dark #resultsView #executiveBanner #verdictSummary {
+  color: #cbd5e1;
+}
+
+.dark #resultsView #executiveBanner #badgeProcess {
+  border-color: #475569;
+  background: #1e293b;
+  color: #e2e8f0;
+}
+
+.dark #resultsView #tabContentDebug > div:first-child {
+  border-color: #334155;
+  background: linear-gradient(145deg, var(--nsd-surface), var(--nsd-bg));
+  color: #e2e8f0;
+}
+
+.dark #resultsView #tabContentDebug > div:first-child > div:first-child > div:first-child {
+  border-color: #475569;
+  background: #1e293b;
+  color: #5eead4;
+}
+
+.dark #resultsView #tabContentDebug > div:first-child > div:first-child > div:last-child span:first-child {
+  color: #e2e8f0;
+}
+
+.dark #resultsView #tabContentDebug > div:first-child > div:first-child > div:last-child span:last-child {
+  color: #cbd5e1;
+}
+
+.dark #resultsView #tabContentDebug > div:first-child button {
+  border-color: #475569;
+  background: #1e293b;
+  color: #e2e8f0;
+}
+
+.dark #resultsView #tabContentDebug > div:first-child button:hover {
+  border-color: #64748b;
+  background: #334155;
+}
+
+.dark #resultsView #tabContentDebug > div:first-child button i {
+  color: #5eead4;
+}
+
+.dark #resultsView #tabContentClientServer > div:first-child {
+  border-color: #334155;
+  background: linear-gradient(145deg, var(--nsd-surface), var(--nsd-bg));
+  color: #e2e8f0;
+}
+
+.dark #resultsView #tabContentClientServer > div:first-child > span:first-child {
+  color: #e2e8f0;
+}
+
+.dark #resultsView #tabContentClientServer > div:first-child > span:first-child i {
+  color: #5eead4;
+}
+
+.dark #resultsView #tabContentClientServer > div:first-child > span:last-child {
+  color: #94a3b8;
+}
+
+.dark #resultsView #verdictIconContainer {
+  border-color: #475569;
+  background: #1e293b;
+  color: #e2e8f0;
+}
+
+.dark #resultsView [class~="bg-white"],
+.dark #resultsView [class~="bg-slate-50"],
+.dark #resultsView [class~="bg-slate-100"],
+.dark #resultsView [class~="bg-slate-200"],
+.dark #resultsView [class~="bg-gray-50"],
+.dark #resultsView [class~="bg-gray-100"],
+.dark #resultsView [class~="bg-purple-50"],
+.dark #resultsView [class~="bg-purple-100"],
+.dark #resultsView [class~="bg-purple-200"],
+.dark #resultsView [class~="bg-indigo-50"],
+.dark #resultsView [class~="bg-indigo-100"],
+.dark #resultsView [class~="bg-teal-50"],
+.dark #resultsView [class~="bg-teal-100"],
+.dark #resultsView [class~="bg-amber-50"],
+.dark #resultsView [class~="bg-amber-100"],
+.dark #resultsView [class~="bg-blue-50"],
+.dark #resultsView [class~="bg-rose-50"],
+.dark #resultsView [class*="bg-slate-50/"],
+.dark #resultsView [class*="bg-slate-100/"],
+.dark #resultsView [class*="bg-white/"],
+.dark #resultsView [class*="bg-purple-50/"],
+.dark #resultsView [class*="bg-purple-100/"] {
+  background-color: #172235;
+}
+
+.dark #resultsView [class~="text-slate-900"],
+.dark #resultsView [class~="text-slate-800"],
+.dark #resultsView [class~="text-slate-700"],
+.dark #resultsView [class~="text-gray-900"],
+.dark #resultsView [class~="text-gray-800"],
+.dark #resultsView [class~="text-gray-700"],
+.dark #resultsView [class~="text-purple-950"],
+.dark #resultsView [class~="text-purple-900"],
+.dark #resultsView [class~="text-indigo-950"],
+.dark #resultsView [class~="text-indigo-900"],
+.dark #resultsView [class~="text-teal-950"],
+.dark #resultsView [class~="text-rose-900"] {
+  color: #e2e8f0;
+}
+
+.dark #resultsView [class~="text-slate-600"],
+.dark #resultsView [class~="text-slate-500"],
+.dark #resultsView [class~="text-gray-600"],
+.dark #resultsView [class~="text-gray-500"] {
+  color: #a8b6c9;
+}
+
+.dark #resultsView [class~="border-slate-100"],
+.dark #resultsView [class~="border-slate-200"],
+.dark #resultsView [class~="border-slate-300"],
+.dark #resultsView [class~="border-gray-200"],
+.dark #resultsView [class~="border-gray-300"],
+.dark #resultsView [class~="border-purple-200"],
+.dark #resultsView [class~="border-indigo-200"],
+.dark #resultsView [class~="border-teal-200"] {
+  border-color: #334155;
+}
+
+.dark #resultsView [data-preview-section],
+.dark #resultsView [data-preview-section] > button {
+  color: #e2e8f0;
+}
+
+.dark #resultsView [data-preview-section] > button:hover {
+  background-color: #1e293b;
+}
+
+.dark #resultsView input,
+.dark #resultsView select,
+.dark #resultsView textarea {
+  border-color: #475569;
+  background-color: #0b1220;
+  color: #e2e8f0;
+}
+
+.dark #resultsView input::placeholder,
+.dark #resultsView textarea::placeholder {
+  color: #718096;
+}
+
+.dark #resultsView table th {
+  border-color: #334155;
+  background-color: #1e293b;
+  color: #cbd5e1;
+}
+
+.dark #resultsView table td {
+  border-color: #29384c;
+  color: #dbe4ef;
+}
+
+.dark #resultsView table tr:hover {
+  background-color: #1e293b;
+}
+
+@media (max-width: 760px) {
+  #resultsView > :nth-child(2) > :last-child {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #resultsView .lnd-tab-btn {
+    padding: 0.7rem 0.8rem;
+  }
+}
+
+@media (max-width: 640px) {
+  #resultsView #executiveBanner {
+    padding: 1rem;
+  }
+
+  #resultsView #executiveBanner > div:first-child {
+    gap: 0.75rem;
+  }
+
+  #resultsView #verdictIconContainer {
+    flex-basis: 2.4rem;
+    width: 2.4rem;
+    height: 2.4rem;
+    font-size: 1.1rem;
+  }
+
+  #resultsView #bannerFatalStackContainer > div:first-child {
+    align-items: flex-start;
+  }
+
+  #resultsView #bannerFatalStackContainer > div:first-child > div:last-child {
+    width: 100%;
+  }
+}
+
+@media (max-width: 480px) {
+  #resultsView > :nth-child(2) > :last-child {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #resultsView > :nth-child(2),
+  #resultsView > #nsdMetadataCard,
+  #resultsView > :nth-child(4) {
+    padding: 0.9rem;
+  }
+}

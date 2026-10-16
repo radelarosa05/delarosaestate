@@ -7,6 +7,7 @@
   
   <!-- Locally built Tailwind CSS and vendored browser dependencies -->
   <link rel="stylesheet" href="dist/output.css">
+  <link rel="stylesheet" href="nsd.css">
   <link rel="stylesheet" href="node_modules/@fortawesome/fontawesome-free/css/all.min.css">
   <!-- Node-Forge for client-side X.509, CSR & Key crypto parsing -->
   <script src="node_modules/node-forge/dist/forge.min.js"></script>
@@ -416,7 +417,7 @@
       <p id="loaderStatus" class="text-xs text-slate-400 font-mono">Scanning for Crash, Manual NSD, Shutdown Hang, or Abterm signatures...</p>
     </div>
 
-    <div id="resultsView" class="hidden space-y-6">
+    <div id="resultsView" class="nsd-results nsd-hidden">
 
       <div class="flex justify-end">
         <button id="btnNewUpload" onclick="resetToUpload()" class="hidden text-xs sm:text-sm px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center gap-2 font-medium">

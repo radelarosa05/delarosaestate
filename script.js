@@ -382,7 +382,7 @@
             filterCatalogTable();
             document.getElementById('uploadView')?.classList.remove('hidden');
             document.getElementById('loaderView')?.classList.add('hidden');
-            document.getElementById('resultsView')?.classList.add('hidden');
+            document.getElementById('resultsView')?.classList.add('nsd-hidden');
             const rawLogInput = document.getElementById('rawLogInput');
             if (rawLogInput) rawLogInput.value = '';
             const fileInput = document.getElementById('fileInput');
