@@ -9,10 +9,22 @@
   --nsd-muted: #64748b;
   --nsd-teal: #0f766e;
   --nsd-amber: #b45309;
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-flow: row dense;
+  column-gap: 0.75rem;
+  row-gap: 1.5rem;
+  align-items: start;
   color: var(--nsd-text);
+}
+
+#resultsView > * {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+#resultsView #analysisResultsContent:not(.hidden) {
+  display: contents;
 }
 
 #resultsView [class~="text-slate-400"].text-slate-400 {
@@ -318,9 +330,40 @@
 }
 
 #resultsView #analysisResultsContent {
+  display: block;
+}
+
+#resultsView > :has(#tabContentThreadProcess) {
   display: flex;
+  grid-column: 1 / -1;
   flex-direction: column;
-  gap: 1.5rem;
+  min-width: 0;
+}
+
+#resultsView > :has(#tabContentThreadProcess) > #tabContentThreadProcess {
+  flex: 1 1 auto;
+}
+
+@media (min-width: 1025px) {
+  #resultsView:has(#analysisResultsContent:not(.hidden)) {
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    align-items: stretch;
+  }
+
+  #resultsView #analysisResultsContent:not(.hidden) > #executiveBanner {
+    grid-column: 1;
+    align-self: stretch;
+  }
+
+  #resultsView:has(#analysisResultsContent:not(.hidden)) > :has(#tabContentThreadProcess) {
+    grid-column: 2;
+    align-self: stretch;
+  }
+}
+
+#resultsView #analysisResultsContent > #executiveBanner {
+  min-width: 0;
+  margin: 0;
 }
 
 #resultsView #executiveBanner {
@@ -383,10 +426,11 @@
 }
 
 #resultsView #bannerFatalStackContainer {
-  /* width: 100%; */
+  width: calc(100% + 3.75rem);
   min-width: 0;
+  margin-left: -3.75rem;
   margin-top: 1.25rem;
-  margin-right: 3.5rem;
+  margin-right: 0;
   margin-bottom: 1.25rem;
   border-radius: 0.9rem;
 }
@@ -604,6 +648,20 @@
 
 #resultsView [data-preview-section] > button {
   min-height: 2.75rem;
+}
+
+#resultsView #tabContentThreadProcess #secOpenDb,
+#resultsView #tabContentThreadProcess #secCollections,
+#resultsView #tabContentThreadProcess #secHandleTable,
+#resultsView #tabContentThreadProcess #secMmOsStructure,
+#resultsView #tabContentThreadProcess #secProcMemory,
+#resultsView #tabContentThreadProcess #secTop10Memory,
+#resultsView #tabContentThreadProcess #secStackFrames,
+#resultsView #tabContentThreadProcess #secVirtualThreads {
+  max-height: 24rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 #resultsView #wrapperMmOsStructure {
@@ -1110,6 +1168,23 @@
   background-color: #1e293b;
 }
 
+@media (max-width: 1024px) {
+  #resultsView {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-flow: row;
+  }
+
+  #resultsView #analysisResultsContent > #executiveBanner,
+  #resultsView > :has(#tabContentThreadProcess) {
+    grid-column: 1;
+  }
+
+  #resultsView > :has(#tabContentThreadProcess) > #tabContentThreadProcess {
+    flex: 0 1 auto;
+  }
+
+}
+
 @media (max-width: 760px) {
   #resultsView > :nth-child(2) > :last-child {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1134,6 +1209,11 @@
     width: 2.4rem;
     height: 2.4rem;
     font-size: 1.1rem;
+  }
+
+  #resultsView #bannerFatalStackContainer {
+    width: calc(100% + 3.15rem);
+    margin-left: -3.15rem;
   }
 
   #resultsView #bannerFatalStackContainer > div:first-child {
