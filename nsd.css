@@ -148,7 +148,7 @@
 #resultsView #flowBranchHang > span:last-child,
 #resultsView #flowBranchShutdownHang > span:last-child,
 #resultsView #flowBranchAbterm > span:last-child {
-  color: #64748b;
+  color: black;
   font-size: 0.68rem;
   line-height: 1.4;
 }
@@ -195,7 +195,7 @@
 #resultsView #flowBranchHang.nsd-flow-branch--hang > span:last-child,
 #resultsView #flowBranchShutdownHang.nsd-flow-branch--shutdown > span:last-child,
 #resultsView #flowBranchAbterm.nsd-flow-branch--abterm > span:last-child {
-  color: #475569;
+  color: black;
 }
 
 #resultsView #nsdMetadataCard {
@@ -560,7 +560,7 @@
 }
 
 #resultsView #executiveBanner #verdictSummary {
-  color: #475569;
+  color: black;
 }
 
 #resultsView #executiveBanner #badgeProcess {
