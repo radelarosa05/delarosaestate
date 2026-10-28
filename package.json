@@ -1,6 +1,7 @@
 {
   "scripts": {
-    "build:css": "mkdir -p dist && tailwindcss -i ./src/input.css -o ./dist/output.css --minify"
+    "build:css": "mkdir -p dist && tailwindcss -i ./src/input.css -o ./dist/output.css --minify",
+    "test": "node --test"
   },
   "devDependencies": {
     "tailwindcss": "^3.4.17"

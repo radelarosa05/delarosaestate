@@ -719,6 +719,60 @@
       }, 500);
     }
 
+    window.getNsdAiRecommendationState = () => ({
+      enabled: aiEngineConfig.enabled,
+      mode: aiEngineConfig.mode,
+      modelName: aiEngineConfig.mode === 'api' ? aiEngineConfig.apiModel : aiEngineConfig.modelName
+    });
+
+    window.generateNsdAiRecommendation = async report => {
+      if (!aiEngineConfig.enabled) throw new Error('Enable AI assistance before requesting a deep recommendation.');
+      if (aiEngineConfig.mode !== 'api') {
+        throw new Error('Select Local API mode and connect an inference server. Loading a GGUF file currently does not run inference in this browser.');
+      }
+
+      let endpoint;
+      try {
+        endpoint = new URL(aiEngineConfig.apiEndpoint);
+      } catch {
+        throw new Error('The configured local AI endpoint is not a valid URL.');
+      }
+      if (!['http:', 'https:'].includes(endpoint.protocol) ||
+          !['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname) ||
+          endpoint.username || endpoint.password) {
+        throw new Error('NSD report details can only be sent to a loopback local AI endpoint.');
+      }
+
+      const reportText = JSON.stringify(report);
+      if (reportText.length > 24000) throw new Error('The structured NSD report exceeds the local AI request limit.');
+
+      const response = await fetch(`${endpoint.origin}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: aiEngineConfig.apiModel || 'llama3:latest',
+          prompt: [
+            'You are a senior HCL Domino and operating-system reliability engineer.',
+            'Analyze the structured NSD report below and provide evidence-based, platform-correct recommendations.',
+            'Prioritize the affected process and incident, distinguish observed facts from hypotheses, and avoid inventing unsupported notes.ini parameters or commands.',
+            'If memory or disk pressure is indicated, include cautious validation and remediation steps; do not recommend increasing limits without confirming OS and physical-memory headroom.',
+            'Keep the response actionable and explain what evidence should be collected to confirm each suspected cause.',
+            '',
+            'NSD analysis report:',
+            reportText
+          ].join('\n'),
+          stream: false
+        }),
+        signal: AbortSignal.timeout(60000)
+      });
+      if (!response.ok) throw new Error(`Local AI endpoint returned HTTP ${response.status}.`);
+      const result = await response.json();
+      if (typeof result.response !== 'string' || !result.response.trim()) {
+        throw new Error('The local AI endpoint returned no recommendation text.');
+      }
+      return result.response;
+    };
+
     /**
      * Binary GGUF Header Parser:
      * Reads the magic bytes 'GGUF', version, and parameter values client-side.

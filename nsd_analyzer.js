@@ -9,7 +9,7 @@
       { group: 'thread', id: 'wrapperCollections', label: 'Collections and views' },
       { group: 'thread', id: 'wrapperHandleTable', label: 'Process handle table' },
       { group: 'thread', id: 'wrapperMmOsStructure', label: 'MM/OS structure information' },
-      { group: 'thread', id: 'wrapperProcMemory', label: 'Process memory' },
+      { group: 'thread', id: 'wrapperProcMemory', label: 'Process memory', platformLabels: { ibmi: 'Joblocks' } },
       { group: 'thread', id: 'wrapperTop10', label: 'Top 10 process memory blocks' },
       { group: 'thread', id: 'wrapperStackDump', label: 'Stack frames dump' },
       { group: 'thread', id: 'wrapperVirtualThreads', label: 'Virtual threads' },
@@ -18,18 +18,19 @@
       { group: 'clientServer', id: 'wrapperCsUserEnvironment', label: 'User environment' },
       { group: 'clientServer', id: 'wrapperCsNotesIni', label: 'Notes.ini' },
       { group: 'clientServer', id: 'wrapperCsLastLog', label: 'Last log entries' },
-      { group: 'clientServer', id: 'wrapperCsMemory', label: 'Memory' },
-      { group: 'clientServer', id: 'wrapperCsProcessList', label: 'Process list' },
+      { group: 'clientServer', id: 'wrapperCsMemory', label: 'Memory', platformLabels: { ibmi: 'PTF Groups' } },
+      { group: 'clientServer', id: 'wrapperCsProcessList', label: 'Process list', platformLabels: { ibmi: 'Current Process' } },
       { group: 'clientServer', id: 'wrapperCsActiveUsers', label: 'Active users' },
       { group: 'clientServer', id: 'wrapperCsShutdownHangProcesses', label: 'PID.NBF' },
+      { group: 'clientServer', id: 'wrapperCsJoblog', label: 'Joblog', platforms: ['ibmi'] },
       { group: 'clientServer', id: 'wrapperCsServerInfos', label: 'Server information' },
       { group: 'clientServer', id: 'wrapperCsServerStats', label: 'Server statistics' },
       { group: 'clientServer', id: 'wrapperCsSharedHandleTables', label: 'Shared handle tables' },
       { group: 'clientServer', id: 'wrapperCsSharedMemoryStats', label: 'Shared memory statistics' },
       { group: 'clientServer', id: 'wrapperCsTop10Shared', label: 'Top 10 shared memory blocks' },
       { group: 'debug', id: 'wrapperDebugSynthesis', label: 'Diagnostic summary' },
-      { group: 'debug', id: 'wrapperDebugActionPlan', label: 'Customer action plan' },
-      { group: 'debug', id: 'wrapperDebugParameters', label: 'Recommended debug parameters' },
+      { group: 'debug', id: 'wrapperDebugActionPlan', label: 'Recommended actions' },
+      { group: 'debug', id: 'wrapperDebugParameters', label: 'Platform-compatible parameters' },
       { group: 'debug', id: 'wrapperDebugCatalog', label: 'Debug catalog' },
       { group: 'debug', id: 'wrapperDebugCustomerNotes', label: 'Customer notes' }
     ];
@@ -114,7 +115,9 @@
               <span class="text-teal-800 font-bold">${nsdEscapeHtml(item.param)}</span>
               <div class="font-sans font-normal text-[10px] text-slate-500 mt-0.5 line-clamp-2" title="${nsdEscapeHtml(item.desc)}">${nsdEscapeHtml(item.desc)}</div>
             </td>
-            <td class="p-2 font-mono text-slate-700 align-top whitespace-nowrap text-[11px]">${nsdEscapeHtml(item.defaultValues || item.value)}</td>
+            <td class="p-2 font-mono text-slate-700 align-top whitespace-nowrap text-[11px]">${nsdEscapeHtml(
+              /path/i.test(item.defaultValues || '') ? getDebugCatalogValue(item, currentAnalysisData) : item.defaultValues || item.value
+            )}</td>
             <td class="p-2 text-right align-top whitespace-nowrap">
               <button type="button" ${alreadyConfigured ? 'disabled title="Already present in the NSD notes.ini"' : `onclick="addParamToActivePlan('${nsdEscapeHtml(item.param)}')"`} class="px-2 py-1 rounded ${alreadyConfigured ? 'bg-slate-100 text-slate-500 border border-slate-200 cursor-not-allowed' : 'bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-300'} text-[10px] font-sans font-semibold transition flex items-center gap-1 ml-auto">
                 ${alreadyConfigured ? '<i class="fa-solid fa-check text-[9px]"></i> Already set' : '<i class="fa-solid fa-plus text-[9px]"></i> Add'}
@@ -173,7 +176,7 @@
       if (catalogEntry) {
         currentActiveDebugPlan.params.push({
           param: catalogEntry.param,
-          value: catalogEntry.value || '1',
+          value: getDebugCatalogValue(catalogEntry, currentAnalysisData),
           purpose: catalogEntry.desc
         });
       } else {
@@ -195,13 +198,189 @@
       nsdShowToast(`Removed ${paramName} from plan.`, 'info');
     }
 
+    function getPlatformDataDirectory(data) {
+      const reportedDirectory = data?.platformData?.header?.dataDir ||
+        data?.metadata?.dataDir ||
+        data?.clientServerData?.dataDir;
+      const windows = /\bWindows\b/i.test(data?.metadata?.platform || '');
+      const directory = reportedDirectory ?
+        String(reportedDirectory).trim().replace(/[\\\/]+$/, '') :
+        windows ? 'C:\\Domino\\Data' : '/local/notesdata';
+      return windows ? directory.replace(/\//g, '\\') : directory.replace(/\\/g, '/');
+    }
+
+    function getDebugCatalogValue(item, data) {
+      if (!['DEBUG_OUTFILE', 'JavaUserOptionsFile'].includes(item.param)) return item.value || '1';
+      const platform = data?.metadata?.platform || '';
+      const windows = /\bWindows\b/i.test(platform);
+      const directory = getPlatformDataDirectory(data);
+      const separator = windows ? '\\' : '/';
+      const fileName = item.param === 'DEBUG_OUTFILE' ? 'domino_debug.txt' : 'javaoptions.txt';
+      return `${directory}${separator}${fileName}`;
+    }
+
+    function buildNsdAnalysisReport(data, plan) {
+      const platformData = data.platformData || {};
+      const stack = String(data.stackFramesDump || '');
+      const diskUsage = (platformData.diskUsage || []).slice(0, 20).map(disk => ({
+        filesystem: disk.filesystem,
+        total: disk.total,
+        used: disk.used,
+        free: disk.free,
+        usedPercent: disk.usedPercent,
+        mountPoint: disk.mountPoint
+      }));
+      if (!diskUsage.length) {
+        const localDisks = String(data.clientServerData?.localDisks || '');
+        for (const line of localDisks.split(/\r?\n/)) {
+          const usedPercent = line.match(/\b(\d{1,3})%/);
+          if (!usedPercent) continue;
+          diskUsage.push({
+            filesystem: '',
+            total: '',
+            used: '',
+            free: '',
+            usedPercent: `${usedPercent[1]}%`,
+            mountPoint: line.trim()
+          });
+          if (diskUsage.length >= 20) break;
+        }
+      }
+      const highUsageDisks = diskUsage.filter(disk =>
+        Number.parseFloat(String(disk.usedPercent || '').replace('%', '')) >= 85
+      );
+      const clientMemoryText = [
+        data.clientServerData?.memory?.rawText || '',
+        data.clientServerData?.sharedHandleTables?.rawText || '',
+        data.clientServerData?.sharedMemoryStats?.rawText || ''
+      ].filter(Boolean).join('\n');
+      const memoryWarnings = [
+        ...(platformData.memoryWarnings || []),
+        ...clientMemoryText.split(/\r?\n/).filter(line => /\b(?:warning|corrupt|invalid|exhaust|out of memory)\b/i.test(line))
+      ].slice(0, 20);
+      const clientMemoryMetrics = (data.clientServerData?.memory?.items || []).slice(0, 30)
+        .map(item => ({ parameter: item.parameter, value: item.value }));
+      const memoryBlocks = (platformData.memoryBlocks || []).slice(0, 10).map(block => ({
+        type: block.type,
+        totalBytes: block.totalBytes,
+        allocations: block.allocations
+      }));
+      const systemMemory = String(platformData.systemInfo?.raw || '').match(/Memory\s+size\s*:\s*([^\r\n]+)/i)?.[1] || '';
+
+      return {
+        platform: data.metadata?.platform || 'Unknown',
+        incidentType: data.conditionType,
+        process: data.faultProcess || 'Unknown',
+        pid: data.processPid || 'Unknown',
+        threadId: data.threadId || 'Unknown',
+        serverName: data.metadata?.serverName || 'Unknown',
+        dominoVersion: data.metadata?.dominoVersion || 'Unknown',
+        crashSignals: (platformData.crash?.signals || []).slice(0, 10),
+        panicSymbols: (platformData.crash?.panicSymbols || []).slice(0, 10),
+        callStack: stack.slice(0, 12000),
+        memory: {
+          systemMemory,
+          warnings: memoryWarnings,
+          clientMetrics: clientMemoryMetrics,
+          handleMetrics: platformData.handleMetrics || {},
+          handleUtilization: platformData.handleUtilization ?? null,
+          handleExhaustion: Boolean(platformData.handleExhaustion),
+          topBlocks: memoryBlocks
+        },
+        disks: {
+          usage: diskUsage,
+          highUsage: highUsageDisks
+        },
+        deterministicRecommendation: {
+          rationale: plan.rationale,
+          advice: plan.detailedAdvice,
+          steps: plan.actionSteps,
+          debugParameters: plan.params
+        }
+      };
+    }
+
+    function requestNsdAiRecommendation(data, plan) {
+      const status = document.getElementById('debugAiRecommendationStatus');
+      const output = document.getElementById('debugAiRecommendationText');
+      const panel = document.getElementById('debugAiRecommendation');
+      const aiState = window.getNsdAiRecommendationState?.();
+      if (!status || !output || !panel) return;
+      output.textContent = '';
+      panel.classList.add('hidden');
+
+      if (!aiState?.enabled) {
+        status.classList.add('hidden');
+        return;
+      }
+
+      status.classList.remove('hidden');
+      status.textContent = 'Requesting a deeper recommendation from the configured local AI model...';
+      if (typeof window.generateNsdAiRecommendation !== 'function') {
+        status.textContent = 'AI recommendations are unavailable because the local AI integration is not loaded.';
+        return;
+      }
+
+      const requestPlan = plan;
+      window.generateNsdAiRecommendation(buildNsdAnalysisReport(data, plan)).then(recommendation => {
+        if (currentActiveDebugPlan !== requestPlan || currentAnalysisData !== data) return;
+        if (typeof recommendation !== 'string' || !recommendation.trim()) {
+          throw new Error('The local AI model returned an empty recommendation.');
+        }
+        output.textContent = recommendation.trim();
+        panel.classList.remove('hidden');
+        status.textContent = `Detailed recommendation generated by ${aiState.modelName || 'the local AI model'}.`;
+      }).catch(error => {
+        if (currentActiveDebugPlan !== requestPlan || currentAnalysisData !== data) return;
+        status.textContent = `AI recommendation unavailable: ${error.message}`;
+      });
+    }
+
     function synthesizeDebugPlan(data) {
       if (!data) return;
 
+      const platform = data.metadata?.platform || 'Unknown';
+      const platformData = data.platformData || {};
       const proc = (data.faultProcess || 'Server').toLowerCase();
       const condition = data.conditionType || 'CRASH';
       const stack = (data.stackFramesDump || '').toLowerCase();
       const openDbs = (data.openDatabases || []).map(d => d.toLowerCase());
+      const windowsDatabaseFindings = data.windowsDatabaseFindings || [];
+      const memoryWarnings = platformData.memoryWarnings || [];
+      const handleUtilization = platformData.handleUtilization;
+      const handleExhaustion = Boolean(platformData.handleExhaustion);
+      const clientMemoryText = [
+        data.clientServerData?.memory?.rawText || '',
+        data.clientServerData?.sharedHandleTables?.rawText || '',
+        data.clientServerData?.sharedMemoryStats?.rawText || ''
+      ].join('\n');
+      const memoryEvidence = memoryWarnings.length > 0 || handleExhaustion ||
+        /\b(?:warning|corrupt|invalid|exhaust|out of memory|memory size|memory used)\b/i.test(clientMemoryText) ||
+        /(?:out of memory|cannot allocate|allocation failure|memory pool|invalid free|pool header|handle exhaustion)/i.test(stack);
+      const diskRows = [...(platformData.diskUsage || [])];
+      if (!diskRows.length) {
+        const localDisks = String(data.clientServerData?.localDisks || '');
+        for (const line of localDisks.split(/\r?\n/)) {
+          const usedPercent = line.match(/\b(\d{1,3})%/);
+          if (usedPercent) diskRows.push({ filesystem: '', used: '', free: '', total: '', mountPoint: line.trim(), usedPercent: `${usedPercent[1]}%` });
+        }
+      }
+      const diskUsage = diskRows.filter(disk =>
+        Number.parseFloat(String(disk.usedPercent || '').replace('%', '')) >= 85
+      );
+      const dataDirectory = getPlatformDataDirectory(data);
+      const isWindows = /\bWindows\b/i.test(platform);
+      const isAix = /\bAIX\b/i.test(platform);
+      const isSolaris = /\b(?:Solaris|SunOS)\b/i.test(platform);
+      const osLogAdvice = isWindows ?
+        'Check Windows Event Viewer (Application and System logs) for process termination, resource exhaustion, and storage errors.' :
+        isAix ?
+          'Review AIX error log entries with `errpt -a`, and check the system error log for resource or disk events.' :
+          isSolaris ?
+            'Review `/var/adm/messages` and `dmesg` for process termination, memory pressure, and storage errors.' :
+            'Review `journalctl -k` and `dmesg` for OOM-killer activity, process termination, and storage errors.';
+      const nsdCommand = condition === 'SHUTDOWNHANG' ? 'nsd -shutdownhang' :
+        condition === 'HANG' ? 'nsd -hang' : 'nsd';
 
       const plan = {
         targetTask: data.faultProcess || 'Server',
@@ -209,69 +388,83 @@
         rationale: '',
         detailedAdvice: '',
         actionSteps: [],
-        params: []
+        params: [],
+        aiRecommendation: ''
       };
 
-      // Base console & logging flags
-      plan.params.push({
-        param: 'DEBUG_THREADID',
-        value: '1',
-        purpose: 'Prepends the PID and Thread ID to every logged line for precise multi-thread tracing.'
-      });
-      plan.params.push({
-        param: 'CONSOLE_LOG_ENABLED',
-        value: '1',
-        purpose: 'Ensures continuous output capture to console.log in IBM_TECHNICAL_SUPPORT.'
-      });
-      plan.params.push({
-        param: 'DEBUG_OUTFILE',
-        value: 'C:\\Domino\\Data\\domino_debug.txt',
-        purpose: 'Redirects verbose debug output to a dedicated file on disk, preventing console buffer locks.'
-      });
-
-      // Tailored synthesis by condition & task
       if (condition === 'HANG' || condition === 'SHUTDOWNHANG') {
-        plan.rationale = condition === 'SHUTDOWNHANG' ?
-          `Detected NSD Shutdown Hang in ${data.faultProcess || 'the server'} from the -shutdownhang argument.` :
-          `Identified Server/Task Hang in ${data.faultProcess}. Recommended semaphore contention tracing.`;
-        plan.detailedAdvice = `Enable semaphore timeout trapping and collect consecutive NSD logs (spaced 2-3 minutes apart) to isolate which thread holds the blocking lock.`;
-        plan.actionSteps = [
-          'Add semaphore timeout flags (`Debug_Capture_Timeout=1`, `Debug_Show_Timeout=1`) to `notes.ini`.',
-          'Reproduce the hang or wait for response latency to spike.',
-          `Execute 2 to 3 manual NSD captures spaced 3 minutes apart using: \`nsd ${condition === 'SHUTDOWNHANG' ? '-shutdownhang' : '-hang'}\`.`,
-          'Collect the generated `semdebug.txt` and `console.log` from the `data/IBM_TECHNICAL_SUPPORT` directory.'
-        ];
-        plan.params.unshift({
+        plan.params.push({
           param: 'Debug_Capture_Timeout',
           value: '1',
-          purpose: 'Captures semaphore timeout blocks and thread contention directly into semdebug.txt.'
-        });
-        plan.params.unshift({
+          purpose: 'Captures semaphore timeout blocks and contention in semdebug output.'
+        }, {
           param: 'Debug_Show_Timeout',
           value: '1',
-          purpose: 'Displays semaphore timeout lockups directly on the live server console.'
+          purpose: 'Reports semaphore timeouts on the Domino console during a controlled reproduction.'
         });
-      } else if (condition === 'ABTERM') {
-        plan.rationale = `Abnormal process termination (Abterm) detected without an in-process fatal stack for ${data.faultProcess}.`;
-        plan.detailedAdvice = `Configure nsd monitor mode to trap external terminations, unexpected process exits, or OS-level kills.`;
-        plan.actionSteps = [
-          'Launch NSD in continuous monitor mode: `nsd -monitor`.',
-          'Inspect Windows Application Event Viewer / Linux dmesg for external OOM killer or third-party AV hooks.',
-          'Verify whether fault recovery was invoked or if an external agent terminated the task.'
-        ];
-      } else {
-        // CRASH
-        plan.rationale = `Fatal Thread Crash in ${data.faultProcess} (PID: ${data.processPid}, TID: ${data.threadId}).`;
-        plan.detailedAdvice = `Configure targeted subsystem debugging to trace the execution path and memory allocations leading up to the panic thread.`;
-        plan.actionSteps = [
-          `Add recommended debug parameters to the bottom of \`notes.ini\`.`,
-          `Restart Domino or issue \`set config <parameter>=<value>\` on the live server console for dynamic variables.`,
-          `If the fault recurs, gather the resulting \`console.log\`, the crash NSD, and any output captured in \`DEBUG_OUTFILE\`.`,
-          `Remove verbose debug parameters once diagnostic logs have been submitted to avoid log bloat.`
-        ];
+      } else if (condition === 'CRASH' || condition === 'ABTERM') {
+        plan.params.push({
+          param: 'DEBUG_THREADID',
+          value: '1',
+          purpose: 'Adds process and thread identifiers to diagnostic console output.'
+        }, {
+          param: 'CONSOLE_LOG_ENABLED',
+          value: '1',
+          purpose: 'Keeps console logging enabled so events leading up to the incident can be correlated.'
+        });
       }
 
-      // Subsystem & Task specific parameter additions
+      if (condition === 'HANG' || condition === 'SHUTDOWNHANG') {
+        plan.rationale = condition === 'SHUTDOWNHANG' ?
+          `Detected a shutdown hang on ${platform} involving ${data.faultProcess || 'an unidentified process'}. The selected stack is correlated with the shutdown marker.` :
+          `Detected a hang on ${platform} involving ${data.faultProcess || 'an unidentified process'}.`;
+        plan.detailedAdvice = `Capture repeated thread snapshots and semaphore traces to determine whether the same process, thread, or lock remains blocked. Detected or platform-default Domino data directory (verify locally): ${dataDirectory}.`;
+        plan.actionSteps = [
+          'Enable the listed semaphore timeout parameters only for a controlled diagnostic window, then restore their previous values.',
+          'Capture two or three NSDs several minutes apart and compare the affected thread stack and lock owner.',
+          `Capture with \`${nsdCommand}\` from the Domino executable directory and preserve the original NSD and console log.`,
+          `Check free space and write permissions on the Domino data and support-log paths under \`${dataDirectory}\`.`
+        ];
+      } else if (condition === 'ABTERM') {
+        plan.rationale = `Abnormal process termination (Abterm) detected on ${platform} for ${data.faultProcess || 'an unidentified process'}.`;
+        plan.detailedAdvice = `Correlate the Abterm timestamp and affected process with the operating-system event logs, process limits, and resource state.`;
+        plan.actionSteps = [
+          `Run \`${nsdCommand} -monitor\` from the Domino executable directory if continuous capture is appropriate for this server.`,
+          osLogAdvice,
+          'Check whether the process was killed by an OOM/resource limit, service manager, administrator action, or external monitoring/security software.',
+          'Correlate the process PID/TID, exit time, and available core dump with the NSD before changing configuration.'
+        ];
+      } else {
+        plan.rationale = `Crash detected on ${platform} in ${data.faultProcess || 'an unidentified process'} (PID: ${data.processPid || 'unknown'}, TID: ${data.threadId || 'unknown'}).`;
+        plan.detailedAdvice = `Preserve the complete NSD, identify the first failing frame in the affected thread, and correlate its time with Domino and operating-system logs.`;
+        plan.actionSteps = [
+          `Collect the full NSD, \`console.log\`, and available OS crash/core-dump records for ${data.faultProcess || 'the affected process'}.`,
+          'Reproduce only in a controlled window with the targeted diagnostic parameters below; capture the time and workload.',
+          `Store diagnostic output on a filesystem with adequate free space under \`${dataDirectory}\`, and disable verbose tracing after collection.`
+        ];
+        if (plan.params.length) {
+          plan.params.push({
+            param: 'DEBUG_OUTFILE',
+            value: getDebugCatalogValue({ param: 'DEBUG_OUTFILE' }, data),
+            purpose: 'Writes diagnostic output under the detected platform data directory; verify available disk space first.'
+          });
+        }
+      }
+
+      if (windowsDatabaseFindings.length) {
+        plan.rationale += ` The selected Windows virtual thread references ${windowsDatabaseFindings.length} database(s); see the per-database NoteID and possible agent correlation below.`;
+        windowsDatabaseFindings.forEach(finding => {
+          const noteIds = finding.noteIds.length ? finding.noteIds.join(', ') : 'not identified';
+          const possibleAgent = finding.possibleAgents.length ? finding.possibleAgents.join(', ') : 'not identified';
+          plan.actionSteps.push(
+            `Review ${finding.database} for NoteID(s) ${noteIds}; the selected virtual thread may be associated with ${possibleAgent}. Confirm the agent/task and document/replica state from Domino logs before making database changes.`
+          );
+        });
+        plan.actionSteps.push(
+          'If database repair is indicated, preserve a backup and run the appropriate integrity checks on a copy or during an approved maintenance window; do not infer corruption from a NoteID reference alone.'
+        );
+      }
+
       if (proc.includes('router') || openDbs.some(d => d.includes('mail') && d.includes('.box'))) {
         plan.params.push({
           param: 'DEBUG_ROUTER',
@@ -337,7 +530,35 @@
         });
       }
 
-      // Deduplicate parameters
+      if (memoryEvidence) {
+        plan.rationale += ' Memory-related evidence was found in the NSD.';
+        plan.detailedAdvice += ' Validate the logged pool/handle findings, process RSS, paging, and OS memory limits before increasing memory allocations; do not increase Domino memory settings without confirming physical-memory headroom.';
+        plan.actionSteps.push(
+          memoryWarnings.length ?
+            `Review ${memoryWarnings.length} pool-memory warning(s) in the NSD and preserve their exact codes and pool names.` :
+            'Compare process memory use and memory-related stack frames against normal workload baselines.',
+          handleExhaustion || (Number.isFinite(handleUtilization) && handleUtilization >= 85) ?
+            `Handle usage is ${Number.isFinite(handleUtilization) ? `${handleUtilization.toFixed(1)}%` : 'near the configured limit'}; identify handle growth and leaks before changing limits.` :
+            'Check OS paging/swap and process memory limits; increase configured memory only when the operating system has verified headroom.',
+          'Check free space on the Domino data, transaction-log, and temporary-file filesystems; archive or move approved diagnostic/log files rather than deleting NSF or transaction-log data.'
+        );
+        if (memoryWarnings.length || handleExhaustion) {
+          plan.params.push({
+            param: 'DEBUG_SHMEM_ACCESS',
+            value: '1',
+            purpose: 'Adds shared-memory attachment diagnostics for investigation of memory-pool or handle-table evidence.'
+          });
+        }
+      }
+
+      if (diskUsage.length) {
+        plan.rationale += ` ${diskUsage.length} filesystem(s) are at or above 85% used.`;
+        plan.detailedAdvice += ' Disk pressure may prevent Domino from writing logs, temporary files, or transaction data; verify the affected mount and growth rate.';
+        plan.actionSteps.push(...diskUsage.slice(0, 3).map(disk =>
+          `Free-space alert: ${disk.mountPoint || disk.filesystem} is ${disk.usedPercent} used (${disk.free} free of ${disk.total}); review approved log/archive cleanup or expand the filesystem after validating capacity.`
+        ));
+      }
+
       const seen = new Set();
       plan.params = plan.params.filter(p => {
         const k = p.param.toLowerCase();
@@ -355,6 +576,7 @@
       currentActiveDebugPlan = plan;
       updateDebugPlanUI();
       filterCatalogTable();
+      requestNsdAiRecommendation(data, plan);
     }
 
     function updateDebugPlanUI() {
@@ -414,7 +636,8 @@
 
       if (elSnippet) {
         const lines = [
-          `; --- Domino Diagnostic Debugging Configuration ---`,
+          `; --- Domino Diagnostic Recommendation for ${currentAnalysisData?.metadata?.platform || 'Domino'} ---`,
+          `; Verify the detected or platform-default data directory and filesystem capacity before enabling file-based tracing.`,
           `; Generated for ${plan.targetTask} (${plan.conditionType})`,
           ...plan.params.map(p => `${p.param}=${p.value}`)
         ];
@@ -460,13 +683,16 @@
       }
 
       if (plan.params && plan.params.length > 0) {
-        text += `RECOMMENDED NOTES.INI DEBUG PARAMETERS:\n`;
+        text += `RECOMMENDED NOTES.INI PARAMETERS:\n`;
         plan.params.forEach(p => {
           text += `  - ${p.param}=${p.value}  (${p.purpose})\n`;
         });
         text += `\nPASTE INTO NOTES.INI:\n`;
         text += plan.params.map(p => `${p.param}=${p.value}`).join('\n') + `\n\n`;
       }
+
+      const aiRecommendation = document.getElementById('debugAiRecommendationText')?.textContent?.trim();
+      if (aiRecommendation) text += `LOCAL AI DEEP RECOMMENDATION:\n${aiRecommendation}\n\n`;
 
       if (customNotes) {
         text += `ADDITIONAL CASE NOTES:\n${customNotes}\n\n`;
@@ -586,13 +812,23 @@
       try {
         const metadata = extractMetadata(text, sourceName);
         const conditionType = detectNsdConditionType(text, metadata);
-        currentPendingNsd = { text, sourceName, conditionType };
+        const analyzerKey = getNsdAnalyzerKey(metadata.platform);
+        const analyzer = window.NsdPlatformAnalyzers?.[analyzerKey];
+        if (!analyzer) throw new Error(`No NSD analyzer is registered for ${metadata.platform}.`);
+        metadata.analyzerName = analyzer.label;
+        currentPendingNsd = { text, sourceName, conditionType, analyzerKey };
         currentAnalysisData = null;
         nsdRawContent = null;
 
         renderNsdMetadata(metadata);
         highlightFlowchartBranch(conditionType);
+        renderNsdPreviewSectionOptions(analyzerKey);
+        const selectedAnalyzer = document.getElementById('nsdSelectedAnalyzer');
+        if (selectedAnalyzer) {
+          selectedAnalyzer.textContent = `Selected analyzer: ${analyzer.label} · Incident: ${getNsdConditionLabel(conditionType)}`;
+        }
         document.getElementById('analysisResultsContent').classList.add('hidden');
+        document.getElementById('nsdAnalysisTabs').classList.add('hidden');
         document.getElementById('nsdAnalyzeControls').classList.remove('hidden');
         document.getElementById('nsdPreviewSectionSelector').open = true;
         hideLoader();
@@ -613,19 +849,21 @@
       }
       document.getElementById('nsdAnalyzeControls').classList.add('hidden');
       showLoader('Analyzing the NSD and building diagnostic results...');
+      const pending = currentPendingNsd;
       setTimeout(() => {
-        processRawNSD(currentPendingNsd.text, currentPendingNsd.sourceName);
+        processRawNSD(pending.text, pending.sourceName, pending.analyzerKey);
       }, 50);
     }
 
-    function processRawNSD(text, sourceName = 'NSD Log') {
+    function processRawNSD(text, sourceName = 'NSD Log', analyzerKey = null) {
       try {
-        const parsed = parseNSD(text, sourceName);
+        const parsed = parseNSD(text, sourceName, analyzerKey);
         currentAnalysisData = parsed;
         nsdRawContent = text;
         nsdThreadTaskMap = {};
         renderAnalysis(parsed);
         document.getElementById('analysisResultsContent').classList.remove('hidden');
+        document.getElementById('nsdAnalysisTabs').classList.remove('hidden');
         document.getElementById('nsdAnalyzeControls').classList.add('hidden');
         currentPendingNsd = null;
         hideLoader();
@@ -654,14 +892,20 @@
       document.getElementById('btnNewUpload').classList.remove('hidden');
     }
 
-    function renderNsdPreviewSectionOptions() {
+    function renderNsdPreviewSectionOptions(analyzerKey = '') {
       const groupContainers = {
         thread: document.getElementById('nsdPreviewThreadSections'),
         clientServer: document.getElementById('nsdPreviewClientServerSections'),
         debug: document.getElementById('nsdPreviewDebugSections')
       };
 
-      for (const section of NSD_PREVIEW_SECTIONS) {
+      Object.values(groupContainers).forEach(container => container?.replaceChildren());
+      NSD_PREVIEW_SECTIONS.filter(section => section.platforms).forEach(section => {
+        document.getElementById(section.id)?.classList.add('hidden');
+      });
+      const platformSections = NSD_PREVIEW_SECTIONS.filter(section =>
+        !section.platforms || (analyzerKey && section.platforms.includes(analyzerKey)));
+      for (const section of platformSections) {
         const container = groupContainers[section.group];
         const previewSection = document.getElementById(section.id);
         if (!container || !previewSection) {
@@ -676,8 +920,9 @@
         checkbox.className = 'rounded border-slate-300 text-amber-600 focus:ring-amber-500';
         checkbox.dataset.sectionId = section.id;
         checkbox.addEventListener('change', () => applyNsdPreviewSectionVisibility(checkbox));
+        previewSection.classList.toggle('hidden', !checkbox.checked);
         const labelText = document.createElement('span');
-        labelText.textContent = section.label;
+        labelText.textContent = section.platformLabels?.[analyzerKey] || section.label;
 
         label.append(checkbox, labelText);
         container.append(label);
@@ -736,12 +981,13 @@
       currentCollectionsScope = 'process';
       currentActiveDebugPlan = null;
       filterCatalogTable();
-      document.querySelectorAll('#nsdPreviewSectionSelector input[type="checkbox"]').forEach(checkbox => {
-        checkbox.checked = true;
-        applyNsdPreviewSectionVisibility(checkbox);
-      });
+      renderNsdPreviewSectionOptions();
       document.querySelectorAll('#resultsView [id^="content-sec"], #resultsView [id^="table-sec"]').forEach(element => {
         element.textContent = '';
+      });
+      ['platformHeaderContent', 'platformProcessTreeContent', 'platformThreadStacksContent',
+        'platformFileDescriptorsContent', 'platformMemoryContent', 'platformCrashContent'].forEach(id => {
+        document.getElementById(id)?.replaceChildren();
       });
       document.querySelectorAll('#resultsView [id^="badge-sec"]').forEach(element => {
         element.textContent = '';
@@ -770,6 +1016,8 @@
         verdictIcon.innerHTML = '';
       }
       document.getElementById('badgeCrashArgs')?.classList.add('hidden');
+      const selectedAnalyzer = document.getElementById('nsdSelectedAnalyzer');
+      if (selectedAnalyzer) selectedAnalyzer.textContent = '';
       document.getElementById('headerAnalyzerText')?.replaceChildren();
       document.getElementById('headerAnalyzerBadge')?.classList.add('hidden');
       document.getElementById('headerAnalyzerIcon')?.classList.remove('fa-brands', 'fa-linux', 'fa-windows', 'fa-apple', 'fa-sun');
@@ -795,6 +1043,7 @@
       document.getElementById('loaderView').classList.add('hidden');
       document.getElementById('resultsView').classList.add('nsd-hidden');
       document.getElementById('analysisResultsContent').classList.add('hidden');
+      document.getElementById('nsdAnalysisTabs').classList.add('hidden');
       document.getElementById('nsdAnalyzeControls').classList.remove('hidden');
       document.getElementById('btnNewUpload').classList.add('hidden');
       document.getElementById('fileInput').value = '';
@@ -978,7 +1227,7 @@
         badgeSev.className = 'nsd-badge nsd-badge--severity-high';
         badgeSev.innerText = 'HIGH SEVERITY';
         title.innerText = data.faultProcess ? `Shutdown Hang in ${data.faultProcess}` : 'NSD is Shutdown Hang';
-        const argumentSource = /\b(?:Linux|AIX)\b/i.test(data.metadata.platform) ? 'Linux/AIX input arguments' :
+        const argumentSource = /\b(?:Linux|AIX|IBM i|Solaris|UNIX|SunOS)\b/i.test(data.metadata.platform) ? 'UNIX input arguments' :
           /\bWindows\b/i.test(data.metadata.platform) ? 'Windows NSD arguments' : 'NSD command arguments';
         summary.innerText = `Found -shutdownhang in the uploaded NSD's ${argumentSource}. Longest call stack identified in ${data.faultProcess || 'system'}.`;
 
@@ -1006,6 +1255,247 @@
       synthesizeDebugPlan(data);
     }
 
+    function renderPlatformAnalysis(data) {
+      const targets = {
+        header: document.getElementById('platformHeaderContent'),
+        processTree: document.getElementById('platformProcessTreeContent'),
+        environment: document.getElementById('platformEnvironmentContent'),
+        threads: document.getElementById('platformThreadStacksContent'),
+        descriptors: document.getElementById('platformFileDescriptorsContent'),
+        memory: document.getElementById('platformMemoryContent'),
+        crash: document.getElementById('platformCrashContent')
+      };
+      Object.values(targets).forEach(target => target?.replaceChildren());
+      if (!data?.isPlatformNsd) return;
+
+      const appendPre = (parent, text, className = '') => {
+        if (!text) return;
+        const pre = document.createElement('pre');
+        pre.className = className || 'max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-slate-50 p-2 text-[11px]';
+        pre.textContent = text;
+        parent.append(pre);
+      };
+      const appendMessage = (parent, message) => {
+        const note = document.createElement('p');
+        note.className = 'text-xs text-slate-500';
+        note.textContent = message;
+        parent.append(note);
+      };
+      const appendTable = (parent, headers, rows) => {
+        if (!rows.length) {
+          appendMessage(parent, 'No matching records found.');
+          return;
+        }
+        const table = document.createElement('table');
+        table.className = 'w-full text-left text-xs font-mono border border-slate-200';
+        const thead = document.createElement('thead');
+        thead.className = 'bg-slate-100';
+        const heading = document.createElement('tr');
+        headers.forEach(label => {
+          const cell = document.createElement('th');
+          cell.className = 'p-2 whitespace-nowrap';
+          cell.textContent = label;
+          heading.append(cell);
+        });
+        thead.append(heading);
+        const tbody = document.createElement('tbody');
+        rows.slice(0, MAX_RENDERED_TABLE_ROWS).forEach(values => {
+          const row = document.createElement('tr');
+          row.className = 'border-t border-slate-200';
+          values.forEach(value => {
+            const cell = document.createElement('td');
+            cell.className = 'p-2 align-top break-all';
+            cell.textContent = String(value || '');
+            row.append(cell);
+          });
+          tbody.append(row);
+        });
+        table.append(thead, tbody);
+        parent.append(table);
+        if (rows.length > MAX_RENDERED_TABLE_ROWS) {
+          appendMessage(parent, `Showing ${MAX_RENDERED_TABLE_ROWS} of ${rows.length} records.`);
+        }
+      };
+
+      const header = Object.entries(data.header || {}).filter(([, value]) => value);
+      if (header.length) {
+        const list = document.createElement('dl');
+        list.className = 'grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4';
+        header.forEach(([key, value]) => {
+          const item = document.createElement('div');
+          item.className = 'rounded bg-slate-50 p-2';
+          const term = document.createElement('dt');
+          term.className = 'text-[10px] uppercase tracking-wide text-slate-500';
+          term.textContent = key.replace(/[A-Z]/g, letter => ` ${letter}`).trim();
+          const description = document.createElement('dd');
+          description.className = 'mt-1 break-all font-mono text-xs';
+          description.textContent = value;
+          item.append(term, description);
+          list.append(item);
+        });
+        targets.header.append(list);
+      } else {
+        appendMessage(targets.header, 'No platform header fields found.');
+      }
+
+      appendTable(targets.processTree, ['Username', 'Status', 'PID', 'PPID', 'Command'],
+        data.processTree.map(process => [process.username, process.status, process.pid, process.ppid, process.command]));
+      if (data.osProcesses.length) {
+        appendTable(targets.processTree, ['Username', 'Status', 'PID', 'PPID', 'Command'],
+          data.osProcesses.map(process => [process.username, process.status, process.pid, process.ppid, process.command]));
+      } else if (data.osProcessTable) {
+        appendPre(targets.processTree, data.osProcessTable);
+      }
+
+      appendTable(targets.environment, ['Filesystem', 'Total', 'Used', 'Free', 'Used %', 'Mount point'],
+        data.diskUsage.map(disk => [disk.filesystem, disk.total, disk.used, disk.free, disk.usedPercent, disk.mountPoint]));
+      const environmentDetails = [
+        ['System information', data.systemInfo.raw || [
+          ...data.systemInfo.kernelDetails,
+          ...data.systemInfo.networkInterfaces
+        ].join('\n')],
+        ['User accounts', data.userEnvironment.accounts.join('\n') || data.userEnvironment.raw],
+        ['Active users', data.userEnvironment.activeUsers.join('\n')],
+        ['ulimit settings', data.userEnvironment.limits.join('\n')],
+        ['pid.nbf', data.pidNbf.join('\n\n')],
+        ['Last console messages', data.consoleLog.join('\n\n')]
+      ];
+      environmentDetails.forEach(([title, content]) => {
+        if (!content) return;
+        const details = document.createElement('details');
+        details.className = 'mb-2 rounded border border-slate-200';
+        const summary = document.createElement('summary');
+        summary.className = 'cursor-pointer p-2 text-xs font-semibold';
+        summary.textContent = title;
+        const body = document.createElement('pre');
+        body.className = 'max-h-64 overflow-auto whitespace-pre-wrap break-words border-t border-slate-200 p-2 font-mono text-[11px]';
+        body.textContent = content;
+        details.append(summary, body);
+        targets.environment.append(details);
+      });
+
+      if (!data.threads.length && !data.processInfo.length) {
+        appendMessage(targets.threads, 'No recognized process or thread stack sections found.');
+      }
+      data.threads.slice(0, MAX_RENDERED_TABLE_ROWS).forEach(thread => {
+        const details = document.createElement('details');
+        details.className = 'mb-2 rounded border border-slate-200';
+        const summary = document.createElement('summary');
+        summary.className = 'cursor-pointer p-2 font-mono text-xs';
+        summary.textContent = `${thread.process || thread.subsection} | TID ${thread.tid || thread.lwp || thread.threadId} | ${thread.frames.length} frames`;
+        const content = document.createElement('pre');
+        content.className = 'max-h-64 overflow-auto whitespace-pre-wrap break-words border-t border-slate-200 p-2 font-mono text-[11px]';
+        const frames = thread.frames.map(frame => frame.line).join('\n');
+        const registers = Object.entries(thread.registers).map(([name, value]) => `${name}=${value}`).join(' ');
+        content.textContent = [thread.header, frames, registers ? `Registers: ${registers}` : ''].filter(Boolean).join('\n');
+        details.append(summary, content);
+        targets.threads.append(details);
+      });
+      data.processInfo.forEach(item => {
+        const details = document.createElement('details');
+        details.className = 'mb-2 rounded border border-slate-200';
+        const summary = document.createElement('summary');
+        summary.className = 'cursor-pointer p-2 font-mono text-xs';
+        summary.textContent = item.title;
+        const parsedContent = document.createElement('div');
+        parsedContent.className = 'space-y-2 border-t border-slate-200 p-2';
+        if (item.statusFields.length) {
+          appendTable(parsedContent, ['Status field', 'Value'],
+            item.statusFields.map(field => [field.name, field.value]));
+        }
+        if (item.memoryMappings.length) {
+          appendTable(parsedContent, ['Address range', 'Permissions', 'Offset', 'Device', 'Inode', 'Path'],
+            item.memoryMappings.map(mapping => [
+              mapping.range, mapping.permissions, mapping.offset, mapping.device, mapping.inode, mapping.path
+            ]));
+        }
+        if (item.ipcSegments.length) {
+          appendTable(parsedContent, ['IPC segment', 'Address range'],
+            item.ipcSegments.map(segment => [segment.identifier, segment.range]));
+        }
+        const content = document.createElement('pre');
+        content.className = 'max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-slate-50 p-2 font-mono text-[11px]';
+        content.textContent = `${item.content || 'No subsection content found.'}${item.truncated ? '\n[Section excerpt truncated at 30,000 characters]' : ''}`;
+        parsedContent.append(content);
+        details.append(summary, parsedContent);
+        targets.threads.append(details);
+      });
+
+      const counts = data.fileDescriptors.counts;
+      const descriptorSummary = document.createElement('p');
+      descriptorSummary.className = 'mb-2 font-mono text-xs';
+      descriptorSummary.textContent = `Paths: ${data.fileDescriptors.totalPaths} | .nsf: ${counts.nsf} | .box: ${counts.box} | .DTF: ${counts.dtf}`;
+      targets.descriptors.append(descriptorSummary);
+      if (data.fileDescriptors.paths.length) {
+        appendPre(targets.descriptors, data.fileDescriptors.paths.slice(0, MAX_RENDERED_TABLE_ROWS).join('\n'));
+        if (data.fileDescriptors.paths.length > MAX_RENDERED_TABLE_ROWS) {
+          appendMessage(targets.descriptors, `Showing ${MAX_RENDERED_TABLE_ROWS} of ${data.fileDescriptors.paths.length} paths.`);
+        }
+        if (data.fileDescriptors.pathsTruncated) {
+          appendMessage(targets.descriptors, 'The path list is capped at 5,000 entries; extension totals include all detected paths.');
+        }
+      }
+
+      if (!data.memoryWarnings.length) appendMessage(targets.memory, 'No WARNING markers found in Pool Memory Analysis.');
+      data.memoryWarnings.slice(0, MAX_RENDERED_TABLE_ROWS).forEach(warning => appendPre(targets.memory, warning));
+      if (Object.keys(data.handleMetrics).length) {
+        appendTable(targets.memory, ['Handle metric', 'Value'],
+          Object.entries(data.handleMetrics).map(([name, value]) => [name, value]));
+      }
+      if (data.handleUtilization !== null) {
+        appendMessage(targets.memory, `Handle table utilization: ${data.handleUtilization.toFixed(1)}%${data.handleExhaustion ? ' — high utilization; investigate possible handle exhaustion.' : ''}`);
+      }
+      if (data.memoryBlocks.length) {
+        appendTable(targets.memory, ['Block type', 'Total bytes', 'Allocations', 'Source line'],
+          data.memoryBlocks.map(block => [block.type, block.totalBytes, block.allocations, block.line]));
+      }
+      if (data.poolRows.length) {
+        appendTable(targets.memory, ['Pool block', 'Members', 'Capacity %', 'Source line'],
+          data.poolRows.map(pool => [pool.name, pool.members, pool.capacityPercent, pool.line]));
+      }
+      if (data.dpoolMetrics.length) {
+        appendTable(targets.memory, ['DPOOL metric', 'Value'],
+          data.dpoolMetrics.map(metric => [metric.name, metric.value]));
+      }
+      if (data.staticObjects.length) {
+        appendTable(targets.memory, ['Static object type', 'Source section', 'Details'],
+          data.staticObjects.map(object => [object.kind, object.section, object.line]));
+      }
+      data.memorySections.forEach(section => {
+        const details = document.createElement('details');
+        details.className = 'rounded border border-slate-200';
+        const summary = document.createElement('summary');
+        summary.className = 'cursor-pointer p-2 text-xs font-semibold';
+        summary.textContent = section.title;
+        const content = document.createElement('pre');
+        content.className = 'max-h-64 overflow-auto whitespace-pre-wrap break-words border-t border-slate-200 p-2 font-mono text-[11px]';
+        content.textContent = `${section.content || 'No subsection content found.'}${section.truncated ? '\n[Section excerpt truncated at 30,000 characters]' : ''}`;
+        details.append(summary, content);
+        targets.memory.append(details);
+      });
+
+      const diagnostics = [];
+      if (data.crash.detected) {
+        diagnostics.push(`Crash indicators: ${[
+          data.crash.process && `process ${data.crash.process}`,
+          data.crash.pid && `PID ${data.crash.pid}`,
+          data.crash.tid && `TID/LWP ${data.crash.tid}`
+        ].filter(Boolean).join(', ') || 'signal, panic, or faulting-address evidence'}`);
+        diagnostics.push(...data.crash.signals, ...data.crash.panicSymbols, ...data.crash.faultingAssembly);
+      } else {
+        diagnostics.push('No crash arguments, signal lines, panic symbols, or faulting-address disassembly were identified.');
+      }
+      if (data.deadlocks.length) {
+        diagnostics.push(`Potentially blocked worker stacks (${data.deadlocks.length}):`);
+        data.deadlocks.forEach(deadlock => {
+          diagnostics.push(`${deadlock.process} ${deadlock.threadId ? `TID ${deadlock.threadId}` : ''}`.trim());
+          diagnostics.push(...deadlock.frames.map(frame => frame.line));
+        });
+      } else {
+        diagnostics.push('No known semaphore or event wait stacks found.');
+      }
+      appendPre(targets.crash, diagnostics.join('\n'), 'max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-slate-950 p-3 font-mono text-[11px] text-slate-100');
+    }
     function renderBannerFatalStack(data) {
       const container = document.getElementById('bannerFatalStackContainer');
       const stackPre = document.getElementById('bannerFatalStack');
@@ -1070,6 +1560,54 @@
       copyText(text, 'Fatal Call Stack copied to clipboard!');
     }
 
+    function renderIbmITable(container, tableData, emptyMessage) {
+      if (!container) return;
+      container.replaceChildren();
+      const columns = tableData?.columns || [];
+      const rows = tableData?.rows || [];
+      if (!rows.length) {
+        const message = document.createElement('p');
+        message.className = 'p-3 text-xs text-slate-500';
+        message.textContent = emptyMessage;
+        container.append(message);
+        return;
+      }
+
+      const table = document.createElement('table');
+      table.className = 'w-full text-left font-mono text-[11px] border-collapse';
+      const head = document.createElement('thead');
+      head.className = 'bg-purple-950 text-white font-medium text-[10px] uppercase tracking-wider';
+      const heading = document.createElement('tr');
+      columns.forEach(column => {
+        const cell = document.createElement('th');
+        cell.className = 'p-2 whitespace-nowrap';
+        cell.textContent = column;
+        heading.append(cell);
+      });
+      head.append(heading);
+
+      const body = document.createElement('tbody');
+      body.className = 'divide-y divide-slate-200 bg-white';
+      rows.slice(0, MAX_RENDERED_TABLE_ROWS).forEach(values => {
+        const row = document.createElement('tr');
+        values.forEach(value => {
+          const cell = document.createElement('td');
+          cell.className = 'p-2 align-top whitespace-pre-wrap break-words';
+          cell.textContent = String(value || '');
+          row.append(cell);
+        });
+        body.append(row);
+      });
+      table.append(head, body);
+      container.append(table);
+      if (rows.length > MAX_RENDERED_TABLE_ROWS) {
+        const note = document.createElement('p');
+        note.className = 'p-2 text-[11px] text-slate-500';
+        note.textContent = `Showing ${MAX_RENDERED_TABLE_ROWS} of ${rows.length} records.`;
+        container.append(note);
+      }
+    }
+
     function renderThreadProcessTab(data) {
       const cOpenDb = document.getElementById('content-secOpenDb');
       const bOpenDb = document.getElementById('badge-secOpenDb');
@@ -1093,6 +1631,25 @@
       const bColl = document.getElementById('badge-secCollections');
       const bCollFilter = document.getElementById('badge-secCollectionsFilter');
       const lblProcess = document.getElementById('labelCollFilterProcess');
+      const ibmiProcessesTable = document.getElementById('ibmiProcessesTable');
+      const collectionsControls = document.getElementById('collectionsControls');
+      const dualTablesContainer = document.getElementById('dualTablesContainer');
+      const isIbmi = data.analyzerKey === 'ibmi';
+
+      if (collectionsControls) collectionsControls.classList.toggle('hidden', isIbmi);
+      if (dualTablesContainer) dualTablesContainer.classList.toggle('hidden', isIbmi);
+      if (ibmiProcessesTable) ibmiProcessesTable.classList.toggle('hidden', !isIbmi);
+      if (bCollFilter) bCollFilter.classList.toggle('hidden', isIbmi);
+      if (isIbmi) {
+        const processRows = data.platformData?.ibmiProcesses;
+        const rowCount = processRows?.rows?.length || 0;
+        if (bColl) bColl.innerText = `${rowCount} job${rowCount === 1 ? '' : 's'}`;
+        renderIbmITable(
+          ibmiProcessesTable,
+          processRows,
+          'No records found in OS Process Table -> Processes.'
+        );
+      }
 
       if (lblProcess) {
         lblProcess.innerText = `Process: ${data.faultProcess || 'Associated'}`;
@@ -1101,12 +1658,14 @@
       if (cColl && bColl) {
         const associatedCollCount = globalCollectionsList.filter(it => it.isProcessAssociated).length;
         const associatedUserCount = globalCollectionUsersList.filter(it => it.isProcessAssociated).length;
-        bColl.innerText = `${associatedCollCount} coll / ${associatedUserCount} users`;
-        if (bCollFilter) {
-          bCollFilter.innerText = `Process Associated (${associatedCollCount})`;
+        if (!isIbmi) {
+          bColl.innerText = `${associatedCollCount} coll / ${associatedUserCount} users`;
+          if (bCollFilter) {
+            bCollFilter.innerText = `Process Associated (${associatedCollCount})`;
+          }
+          cColl.innerText = data.collectionsRaw || 'No collection(s) or view(s) found in log.';
+          filterCollectionsTable();
         }
-        cColl.innerText = data.collectionsRaw || 'No collection(s) or view(s) found in log.';
-        filterCollectionsTable();
       }
 
       const cHandle = document.getElementById('content-secHandleTable');
@@ -1149,8 +1708,14 @@
 
       const cMem = document.getElementById('content-secProcMemory');
       const bMem = document.getElementById('badge-secProcMemory');
+      const memoryTitle = document.getElementById('label-secProcMemory');
+      if (memoryTitle) memoryTitle.textContent = isIbmi ? 'Joblocks' : 'Process Memory';
       if (cMem && bMem) {
-        if (data.processMemoryRows && data.processMemoryRows.length > 0) {
+        if (isIbmi) {
+          const jobLocks = data.platformData?.jobLocks;
+          bMem.innerText = `${jobLocks?.rows?.length || 0} locks`;
+          renderIbmITable(cMem, jobLocks, 'No Job Locks section found in the IBM i NSD.');
+        } else if (data.processMemoryRows && data.processMemoryRows.length > 0) {
           bMem.innerText = `${data.processMemoryRows.length} pools`;
           let memHtml = `
             <table class="w-full text-left font-mono text-xs border border-slate-200">
@@ -1605,18 +2170,86 @@
 
       if (cs.memory) {
         globalMemoryItems = cs.memory.items || [];
-        document.getElementById('badge-secCsMemory').innerText = `${globalMemoryItems.length} metrics`;
-        document.getElementById('content-secCsMemory').innerText = cs.memory.rawText || 'No memory usage summary found.';
+        document.getElementById('badge-secCsMemory').innerText =
+          `${globalMemoryItems.length} ${cs.isIbmi ? 'groups' : 'metrics'}`;
+        document.getElementById('content-secCsMemory').innerText =
+          cs.memory.rawText || (cs.isIbmi ? 'No PTF groups found.' : 'No memory usage summary found.');
         renderMemoryTable(globalMemoryItems);
       }
 
+      const memoryTitle = document.querySelector('#wrapperCsMemory button .underline');
+      const memoryDescription = document.querySelector('#secCsMemory > div:first-child > div:first-child > span');
+      if (memoryTitle) memoryTitle.textContent = cs.isIbmi ? 'PTF Groups' : 'Memory';
+      if (memoryDescription) {
+        memoryDescription.textContent = cs.isIbmi ? 'PTF groups listed on this IBM i system:' : 'Memory Usage & Allocation metrics:';
+      }
+
       document.getElementById('content-secCsLocalDisks').textContent = cs.localDisks || 'No Disk Information';
-      document.getElementById('content-secCsSystemInfo').textContent = cs.systemInfo || 'No System Information';
+      const systemInfoContent = document.getElementById('content-secCsSystemInfo');
+      if (cs.systemInfoTable) {
+        systemInfoContent.replaceChildren();
+        if (cs.systemInfoTable.length) {
+          const table = document.createElement('table');
+          table.className = 'w-full text-left text-xs font-mono border border-slate-200';
+          const head = document.createElement('thead');
+          head.className = 'bg-slate-100';
+          const headerRow = document.createElement('tr');
+          ['Item', 'Details'].forEach(label => {
+            const cell = document.createElement('th');
+            cell.className = 'p-2 whitespace-nowrap';
+            cell.textContent = label;
+            headerRow.append(cell);
+          });
+          head.append(headerRow);
+          const body = document.createElement('tbody');
+          cs.systemInfoTable.forEach(item => {
+            const row = document.createElement('tr');
+            row.className = 'border-t border-slate-200';
+            [item.item, item.details].forEach(value => {
+              const cell = document.createElement('td');
+              cell.className = 'p-2 align-top whitespace-pre-wrap break-words';
+              cell.textContent = value;
+              row.append(cell);
+            });
+            body.append(row);
+          });
+          table.append(head, body);
+          systemInfoContent.append(table);
+        } else {
+          systemInfoContent.textContent = 'No relevant system information found.';
+        }
+      } else {
+        systemInfoContent.textContent = cs.systemInfo || 'No System Information';
+      }
       document.getElementById('content-secCsUserEnvironment').textContent = cs.userEnvironment || 'No User Environment';
+      const userInformationTitle = document.querySelector('#wrapperCsUserEnvironment button .underline');
+      if (userInformationTitle) userInformationTitle.textContent = cs.isIbmi ? 'User Information' : 'User Environment';
+      const processListDescription = document.querySelector('#secCsProcessList > div:first-child > div:first-child > span');
+      if (processListDescription) {
+        processListDescription.textContent = cs.isIbmi ?
+          'Extracted from OS Process Table -> Current process:' :
+          'Extracted from System Data -> Processes:';
+      }
+      const processListTitle = document.querySelector('#wrapperCsProcessList button .underline');
+      if (processListTitle) processListTitle.textContent = cs.isIbmi ? 'Current Process' : 'Process List';
+      const activeUsersDescription = document.querySelector('#secCsActiveUsers > div:first-child > span');
+      if (activeUsersDescription) {
+        activeUsersDescription.textContent = cs.isIbmi ?
+          'Unique users found in the current process listing:' :
+          'Active user UID mapping used to identify process owners:';
+      }
 
       renderProcessListSection(cs.processList);
       renderActiveUsersSection(cs.activeUsers);
       renderShutdownHangProcessesSection(cs.shutdownHangProcesses);
+      if (cs.isIbmi) {
+        const joblog = document.getElementById('content-secCsJoblog');
+        const joblogBadge = document.getElementById('badge-secCsJoblog');
+        if (joblog) {
+          joblog.textContent = cs.joblog || 'No current job log section found.';
+          if (joblogBadge) joblogBadge.textContent = `${cs.joblog ? cs.joblog.split(/\r?\n/).length : 0} lines`;
+        }
+      }
 
       if (cs.serverInfos) {
         globalServerInfoItems = cs.serverInfos.items || [];
@@ -2478,34 +3111,167 @@
       copyText(text, 'Cleaned Pass 2 stack dump copied to clipboard!');
     }
 
+    function findUnixThreadMarkerInfo(text, markerPattern) {
+      if (!text) return null;
+      const context = { process: null, pid: null, tid: null };
+      let currentThread = null;
+      let threadLines = [];
+      let matchedThread = null;
+      let lineStart = 0;
+      while (lineStart <= text.length) {
+        let lineEnd = text.indexOf('\n', lineStart);
+        if (lineEnd < 0) lineEnd = text.length;
+        const line = text.slice(lineStart, lineEnd).replace(/\r$/, '');
+        const linuxHeader = line.match(/^\s*Thread\s+(\d+)\s+\(Thread\s+(0x[0-9a-f]+)\s+\(LWP\s+([^)]+)\)\)\s*:/i);
+        const solarisHeader = line.match(/^#{6}\s*thread\s+(\d+\/\d+)\s*::\s*([^,]+),\s*pid=(\d+),\s*lwp=(\d+),\s*tid=(\d+)\s*#{6}/i);
+        const aixDbxHeader = line.match(/^##\s*thread\s+([^:]+)::\s*(\w+)\s+pid=(\d+),\s*k-id=([^,]+),\s*pthr-id=(\d+)/i);
+        const aixPstackHeader = line.match(/^######\s*thread\s+(\d+\/\d+)\s*::\s*([^,]+),\s*pid=(\d+),\s*tid=(\d+)/i);
+        const legacyHeader = line.match(/^\s*#{1,3}\s*thread\s+[^:]+:\s*\[\s*([^:\]]+)\s*:\s*([^:\]]+)\s*:\s*([^\]]+)\s*\]/i);
+        if (linuxHeader || solarisHeader || aixDbxHeader || aixPstackHeader || legacyHeader) {
+          if (matchedThread) return { ...matchedThread, threadLines };
+          threadLines = [line];
+          if (solarisHeader) {
+            currentThread = {
+              process: solarisHeader[2].trim(),
+              pid: solarisHeader[3],
+              tid: solarisHeader[5],
+              lwp: solarisHeader[4],
+              headerLine: line.trim()
+            };
+          } else if (aixDbxHeader) {
+            currentThread = {
+              process: aixDbxHeader[2],
+              pid: aixDbxHeader[3],
+              tid: aixDbxHeader[5],
+              headerLine: line.trim()
+            };
+          } else if (aixPstackHeader) {
+            currentThread = {
+              process: aixPstackHeader[2].trim(),
+              pid: aixPstackHeader[3],
+              tid: aixPstackHeader[4],
+              headerLine: line.trim()
+            };
+          } else if (legacyHeader) {
+            currentThread = {
+              process: legacyHeader[1].trim(),
+              pid: legacyHeader[2].trim(),
+              tid: legacyHeader[3].trim(),
+              headerLine: line.trim()
+            };
+          } else {
+            currentThread = {
+              process: context.process,
+              pid: context.pid,
+              tid: linuxHeader[3].trim(),
+              lwp: linuxHeader[3].trim(),
+              threadId: linuxHeader[2],
+              headerLine: line.trim()
+            };
+          }
+          currentThread.process = currentThread.process || context.process;
+          currentThread.pid = currentThread.pid || context.pid;
+        } else if (/^\s*<@@|^\s*<@{70,82}>|^\s*(?:###\s*)?PASS\s*[2-9]\b/i.test(line)) {
+          if (matchedThread) return { ...matchedThread, threadLines };
+          currentThread = null;
+          threadLines = [];
+        } else if (currentThread) {
+          threadLines.push(line);
+        }
+
+        if (!matchedThread && currentThread && markerPattern.test(line)) {
+          matchedThread = {
+            ...currentThread,
+            process: currentThread.process || context.process,
+            pid: currentThread.pid || context.pid,
+            tid: currentThread.tid || context.tid,
+            markerLine: line.trim()
+          };
+        }
+
+        const processSection = line.match(/Notes Process Info\s*->\s*Process:\s*(.+?)(?:\s*->|@@>|$)/i);
+        const stackProcess = line.match(/Call Stacks for process\s+(.+?)(?:\s*@@>|$)/i);
+        const detectedCrash = line.match(/INFO:\s*Detected\s+a\s+crash\s+in\s+(.+?)\s*\(LWP\s+([^)]+)\)/i);
+        const processValue = processSection?.[1] || stackProcess?.[1] || detectedCrash?.[1] ||
+          line.match(/^\s*Process\s*[:=]\s*([^\r\n,;]+)/i)?.[1];
+        if (processValue) {
+          context.process = processValue.trim().replace(/[>"']+$/, '');
+          if (currentThread) currentThread.process = context.process;
+        }
+        if (detectedCrash) {
+          context.tid = detectedCrash[2].trim();
+          if (currentThread) currentThread.tid = context.tid;
+        }
+        const pidMatch = line.match(/\b(?:pid|process\s+id)\s*[:=]?\s*(0x[0-9a-f]+|\d+)\b/i);
+        if (pidMatch) {
+          context.pid = pidMatch[1];
+          if (currentThread) currentThread.pid = context.pid;
+        }
+        const tidMatch = line.match(/\b(?:tid|lwp|pthr-id|k-id)\s*[:=]?\s*(0x[0-9a-f]+|\d+)\b/i);
+        if (tidMatch) {
+          context.tid = tidMatch[1];
+          if (currentThread) currentThread.tid = context.tid;
+        }
+        if (lineEnd === text.length) break;
+        lineStart = lineEnd + 1;
+      }
+      return matchedThread ? { ...matchedThread, threadLines } : null;
+    }
+
     function detectNsdConditionType(text, meta) {
       const hasAbterm = /has\s+terminated\s+abnormally/i.test(text);
+      const isUnix = /\b(?:Linux|UNIX|Solaris|SunOS|AIX|IBM i|OS\/?400)\b/i.test(meta.platform);
+      const isUnixLinuxAix = /\b(?:Linux|UNIX|Solaris|SunOS|AIX)\b/i.test(meta.platform);
+      const panicThreadInfo = isUnixLinuxAix ? findUnixThreadMarkerInfo(text, /\bPanic\b/i) : null;
+      const hasCrashEvidence = isUnix && (
+        /INFO:\s*Detected\s+a\s+crash\s+in\s+.+?\(LWP\s+[^)]+\)/i.test(text) ||
+        /\bSIG(?:SEGV|BUS|ABRT)\b/i.test(text) ||
+        /Disassembly\s+of\s+the\s+faulting\s+address/i.test(text) ||
+        /\b(?:fatal_error|OSFaultCleanupExt)\b/i.test(text));
       const cmdArgs = (meta.arguments || '').trim();
       const fullCmd = (meta.command || '').trim();
-      const isLinuxOrAix = /\b(?:Linux|AIX)\b/i.test(meta.platform);
-      const shutdownHangArgs = isLinuxOrAix ? meta.inputArguments : `${cmdArgs} ${fullCmd}`;
-      const hasShutdownHang = /-shutdownhang\b/i.test(shutdownHangArgs || '');
-      const hasUnixCrashArgs = isLinuxOrAix &&
+      const usesUnixNsdArguments = /\b(?:Linux|AIX|IBM i|OS\/?400|Solaris|UNIX|SunOS)\b/i.test(meta.platform);
+      const shutdownHangArgs = usesUnixNsdArguments ? meta.inputArguments : `${cmdArgs} ${fullCmd}`;
+      const hasShutdownHang = !isUnixLinuxAix && /-shutdownhang\b/i.test(shutdownHangArgs || '');
+      const hasUnixPanic = isUnixLinuxAix && /\bPanic\b/i.test(text);
+      const hasUnixAbtermMarker = isUnixLinuxAix && /\*?child_died\b/i.test(text) && !hasUnixPanic;
+      const hasUnixShutdownMarker = isUnixLinuxAix &&
+        /\bShutdownMonitorTask\b/i.test(text) && !hasUnixPanic;
+      const hasUnixCrashArgs = usesUnixNsdArguments &&
                                /-crashpid\b|-crashtid\b|-crashtip\b/i.test(meta.inputArguments || '');
       const hasCrashArgs = /-panicdirect\b|-crashpid\b|-crashtid\b|-crashtip\b/i.test(cmdArgs) ||
                            /-panicdirect\b|-crashpid\b|-crashtid\b|-crashtip\b/i.test(fullCmd);
 
-      if (hasShutdownHang) return 'SHUTDOWNHANG';
+      if (panicThreadInfo) return 'CRASH';
+      if (hasUnixAbtermMarker) return 'ABTERM';
+      if (hasUnixShutdownMarker || hasShutdownHang) return 'SHUTDOWNHANG';
       if (hasUnixCrashArgs) return 'CRASH';
       if (hasAbterm) return 'ABTERM';
-      if (hasCrashArgs) return 'CRASH';
+      if (hasCrashArgs || hasCrashEvidence) return 'CRASH';
       return 'HANG';
     }
 
-    function parseNSD(text, sourceName) {
+    function parseNSD(text, sourceName, selectedAnalyzerKey = null) {
       const meta = extractMetadata(text, sourceName);
       const mmOsData = extractSharedOsFieldsFromMmOs(text);
-      const conditionType = detectNsdConditionType(text, meta);
+      let conditionType = detectNsdConditionType(text, meta);
+      const analyzerKey = selectedAnalyzerKey || getNsdAnalyzerKey(meta.platform);
+      const isUnixLinuxAix = /\b(?:Linux|UNIX|Solaris|SunOS|AIX)\b/i.test(meta.platform);
+      const unixPanicThreadInfo = isUnixLinuxAix ?
+        findUnixThreadMarkerInfo(text, /\bPanic\b/i) : null;
+      const unixAbtermThreadInfo = isUnixLinuxAix && conditionType === 'ABTERM' ?
+        findUnixThreadMarkerInfo(text, /\*?child_died\b/i) : null;
+      const unixShutdownThreadInfo = isUnixLinuxAix && conditionType === 'SHUTDOWNHANG' ?
+        findUnixThreadMarkerInfo(text, /\bShutdownMonitorTask\b/i) : null;
+      const platformData = parsePlatformNsd(text, meta, analyzerKey, conditionType);
+      if (conditionType === 'HANG' && platformData?.isPlatformNsd && platformData.crash.detected) {
+        conditionType = 'CRASH';
+      }
       const cmdArgs = (meta.arguments || '').trim();
 
       const windowsShutdownHangTargets =
         conditionType === 'SHUTDOWNHANG' && /\bWindows\b/i.test(meta.platform) ?
-          normalizeWindowsShutdownHangArguments(cmdArgs) :
+          window.NsdPlatformAnalyzers.windows.normalizeShutdownHangArguments(cmdArgs) :
           null;
       if (windowsShutdownHangTargets?.arguments) {
         meta.arguments = windowsShutdownHangTargets.arguments;
@@ -2522,43 +3288,66 @@
       let threadId = null;
       let hangStackData = null;
       let linuxFatalThread = null;
-      let aixFatalThread = null;
+      let platformFatalThread = null;
 
       if (conditionType === 'CRASH' || conditionType === 'ABTERM') {
-        linuxFatalThread = meta.platform === 'Linux' ? findLinuxFatalThread(text, mmOsData.staticHangLastId) : null;
-        aixFatalThread = /\bAIX\b/i.test(meta.platform) ? findAixFatalThread(text, {
-          process: mmOsData.process,
-          pid: mmOsData.pid || meta.crashPid,
-          tid: mmOsData.staticHangNativeTid || mmOsData.tid || meta.crashTid
+        linuxFatalThread = analyzerKey === 'linux' && !unixAbtermThreadInfo ?
+          window.NsdPlatformAnalyzers[analyzerKey].findFatalThread?.(
+            text,
+            unixPanicThreadInfo?.tid || mmOsData.staticHangLastId,
+            platformData?.crash?.tid || meta.crashTid
+          ) : null;
+        platformFatalThread = (analyzerKey === 'aix' || analyzerKey === 'solaris' || analyzerKey === 'ibmi') && !unixAbtermThreadInfo ?
+          window.NsdPlatformAnalyzers[analyzerKey].findFatalThread?.(text, {
+          process: unixPanicThreadInfo?.process || mmOsData.process,
+          pid: unixPanicThreadInfo?.pid || mmOsData.pid || meta.crashPid,
+          tid: unixPanicThreadInfo?.tid || mmOsData.staticHangNativeTid || mmOsData.tid || meta.crashTid
         }) : null;
-        const fatalHdrInfo = linuxFatalThread?.threadInfo || aixFatalThread?.threadInfo || extractFatalThreadHeaderInfo(text);
+        const fatalHdrInfo = linuxFatalThread?.threadInfo || platformFatalThread?.threadInfo || extractFatalThreadHeaderInfo(text);
         const panicInfo = extractPanicAndAbtermInfo(text);
 
-        faultProcess = mmOsData.process || panicInfo.proc || fatalHdrInfo?.proc || meta.crashProcess || null;
-        processPid = mmOsData.pid || panicInfo.pid || fatalHdrInfo?.pid || meta.crashPid || null;
-        threadId = linuxFatalThread?.threadInfo.tid || aixFatalThread?.threadInfo.tid ||
-                   (meta.platform === 'Linux' && mmOsData.staticHangLastId) ||
-                   mmOsData.tid || panicInfo.tid || fatalHdrInfo?.tid || meta.crashTid || null;
+        faultProcess = unixAbtermThreadInfo?.process || unixPanicThreadInfo?.process ||
+                       (analyzerKey === 'ibmi' && platformFatalThread?.threadInfo.proc) ||
+                       mmOsData.process || panicInfo.proc || fatalHdrInfo?.proc ||
+                       platformData?.crash?.process || meta.crashProcess || null;
+        processPid = unixAbtermThreadInfo?.pid || unixPanicThreadInfo?.pid ||
+                     (analyzerKey === 'ibmi' && platformFatalThread?.threadInfo.pid) ||
+                     mmOsData.pid || panicInfo.pid || fatalHdrInfo?.pid ||
+                     platformData?.crash?.pid || meta.crashPid || null;
+        threadId = unixAbtermThreadInfo?.tid || unixPanicThreadInfo?.tid || linuxFatalThread?.threadInfo.tid || platformFatalThread?.threadInfo.tid ||
+                   (analyzerKey === 'linux' && mmOsData.staticHangLastId) ||
+                   mmOsData.tid || panicInfo.tid || fatalHdrInfo?.tid ||
+                   platformData?.crash?.tid || meta.crashTid || null;
 
         // If faultProcess is still null but we have PID or TID, attempt to find process from log
         if (!faultProcess && (processPid || threadId)) {
           faultProcess = findProcessNameInText(text, processPid, threadId);
         }
       } else if (conditionType === 'HANG' || conditionType === 'SHUTDOWNHANG') {
-        // Target the Windows shutdown-hang thread IDs from the NSD arguments; otherwise use the longest stack.
-        hangStackData = windowsShutdownHangTargets ?
-          findLongestCallStackThread(text, windowsShutdownHangTargets.pid, windowsShutdownHangTargets.tid) :
-          findLongestCallStackThread(text);
+        // Prefer the thread containing ShutdownMonitorTask; other hangs use the longest available stack.
+        hangStackData = unixShutdownThreadInfo ?
+          {
+            processName: unixShutdownThreadInfo.process,
+            pid: unixShutdownThreadInfo.pid,
+            tid: unixShutdownThreadInfo.tid,
+            frameCount: unixShutdownThreadInfo.threadLines.length,
+            headerLine: unixShutdownThreadInfo.headerLine,
+            stackText: unixShutdownThreadInfo.threadLines.join('\n')
+          } :
+          windowsShutdownHangTargets ?
+            findLongestCallStackThread(text, windowsShutdownHangTargets.pid, windowsShutdownHangTargets.tid) :
+            findLongestCallStackThread(text);
         if (hangStackData && hangStackData.frameCount > 0) {
           const matchesMmOsNativeThread = hangStackData.tid &&
             mmOsData.staticHangNativeTid &&
             tidsMatch(hangStackData.tid, mmOsData.staticHangNativeTid);
-          faultProcess = hangStackData.processName ||
+          faultProcess = unixShutdownThreadInfo?.process ||
+                         hangStackData.processName ||
                          findProcessNameInText(text, hangStackData.pid, hangStackData.tid) ||
                          (matchesMmOsNativeThread ? mmOsData.process : null);
-          processPid = hangStackData.pid || windowsShutdownHangTargets?.pid ||
+          processPid = unixShutdownThreadInfo?.pid || hangStackData.pid || windowsShutdownHangTargets?.pid ||
                        (matchesMmOsNativeThread ? mmOsData.pid : null);
-          threadId = hangStackData.tid || windowsShutdownHangTargets?.tid || null;
+          threadId = unixShutdownThreadInfo?.tid || hangStackData.tid || windowsShutdownHangTargets?.tid || null;
         }
       }
 
@@ -2589,7 +3378,12 @@
 
       let stackDumpData = { stackText: 'No call stack identified.', matchedHeader: '' };
       if ((conditionType === 'CRASH' || conditionType === 'ABTERM')) {
-        if (meta.platform === 'Linux') {
+        if (unixAbtermThreadInfo) {
+          stackDumpData = {
+            stackText: unixAbtermThreadInfo.threadLines.join('\n'),
+            matchedHeader: unixAbtermThreadInfo.headerLine
+          };
+        } else if (analyzerKey === 'linux') {
           if (linuxFatalThread) {
             stackDumpData = {
               stackText: linuxFatalThread.lines.join('\n'),
@@ -2598,10 +3392,15 @@
           } else {
             stackDumpData = extractStackFramesDump(text, threadId, faultProcess, processPid);
           }
-        } else if (/\bAIX\b/i.test(meta.platform) && aixFatalThread) {
+        } else if ((analyzerKey === 'aix' || analyzerKey === 'solaris') && platformFatalThread) {
           stackDumpData = {
-            stackText: aixFatalThread.lines.join('\n'),
-            matchedHeader: aixFatalThread.headerLine
+            stackText: platformFatalThread.lines.join('\n'),
+            matchedHeader: platformFatalThread.headerLine
+          };
+        } else if (analyzerKey === 'ibmi' && platformFatalThread) {
+          stackDumpData = {
+            stackText: platformFatalThread.stackText || 'No IBM i fatal thread stack identified.',
+            matchedHeader: platformFatalThread.headerLine
           };
         } else {
           stackDumpData = extractStackFramesDump(text, threadId, faultProcess, processPid);
@@ -2621,7 +3420,7 @@
       // Extract Pass 2 stack frames dump (inside pipes |, with .... removed) for the Stack Frames Dump section
       const pass2Data = extractPass2StackFramesDump(text);
 
-      const clientServerData = extractClientServerSections(text);
+      const clientServerData = extractClientServerSections(text, meta.platform);
 
       if (clientServerData?.serverInfos?.items) {
         const sInfoItem = clientServerData.serverInfos.items.find(it =>
@@ -2657,8 +3456,33 @@
         virtualThreadsRaw: virtualThreadsData.rawText,
         matchedVirtualThreadHeader: virtualThreadsData.matchedHeader,
         matchedPThreadLine: virtualThreadsData.matchedPThread,
-        clientServerData
+        clientServerData,
+        platformData,
+        analyzerKey
       };
+    }
+
+    function parsePlatformNsd(text, metadata, analyzerKey, conditionType) {
+      const analyzer = window.NsdPlatformAnalyzers?.[analyzerKey];
+      if (!analyzer) throw new Error(`NSD analyzer is not available for platform: ${metadata.platform}`);
+      return analyzer.parse(text, metadata, conditionType);
+    }
+
+    function getNsdAnalyzerKey(platform) {
+      if (/\bWindows\b/i.test(platform)) return 'windows';
+      if (/\bAIX\b/i.test(platform)) return 'aix';
+      if (/\bIBM\s*i\b|\bOS\/?400\b/i.test(platform)) return 'ibmi';
+      if (/\bSolaris\b|\bSunOS\b/i.test(platform)) return 'solaris';
+      if (/\bLinux\b|\bUNIX\b/i.test(platform)) return 'linux';
+      return 'generic';
+    }
+
+    function getNsdConditionLabel(conditionType) {
+      if (conditionType === 'HANG') return 'Manual NSD';
+      if (conditionType === 'SHUTDOWNHANG') return 'Shutdown hang';
+      if (conditionType === 'ABTERM') return 'Abterm';
+      if (conditionType === 'CRASH') return 'Crash';
+      return conditionType;
     }
 
     function detectPlatformAndOs(text) {
@@ -2671,6 +3495,17 @@
       if (/\bAIX\b/i.test(hostInfo)) {
         return { platformName: 'AIX', analyzerName: 'AIX NSD Analyzer', analyzerIcon: 'fa-solid fa-server' };
       }
+      if (/\b(?:IBM\s*i|OS\/?400)\b/i.test(hostInfo)) {
+        return { platformName: 'IBM i', analyzerName: 'IBM i NSD Analyzer', analyzerIcon: 'fa-solid fa-server' };
+      }
+      if (/\b(?:Solaris|SunOS|UNIX)\b/i.test(hostInfo)) {
+        const isSolaris = /\b(?:Solaris|SunOS)\b/i.test(hostInfo);
+        return {
+          platformName: isSolaris ? 'Solaris' : 'UNIX',
+          analyzerName: isSolaris ? 'Solaris NSD Analyzer' : 'Linux / UNIX NSD Analyzer',
+          analyzerIcon: 'fa-solid fa-server'
+        };
+      }
 
       const isWin = /Windows|Win32|Win64|WINNT|\.exe\b|[a-zA-Z]:\\/i.test(text);
       const isLinux = /Linux|Red\s*Hat|CentOS|Ubuntu|SUSE|\/opt\/(?:ibm|hcl)\/domino/i.test(text);
@@ -2678,7 +3513,9 @@
       const isSolaris = /SunOS|Solaris/i.test(text);
       const isIbmI = /OS\/400|OS400|IBM\s*i\b/i.test(text);
 
-      if (isWin) {
+      if (isIbmI) {
+        return { platformName: 'IBM i', analyzerName: 'IBM i NSD Analyzer', analyzerIcon: 'fa-solid fa-server' };
+      } else if (isWin) {
         return { platformName: 'Windows', analyzerName: 'Windows NSD Analyzer', analyzerIcon: 'fa-brands fa-windows' };
       } else if (isLinux) {
         return { platformName: 'Linux', analyzerName: 'Linux / UNIX NSD Analyzer', analyzerIcon: 'fa-brands fa-linux' };
@@ -2686,18 +3523,23 @@
         return { platformName: 'AIX', analyzerName: 'AIX NSD Analyzer', analyzerIcon: 'fa-solid fa-server' };
       } else if (isSolaris) {
         return { platformName: 'Solaris', analyzerName: 'Solaris NSD Analyzer', analyzerIcon: 'fa-solid fa-sun' };
-      } else if (isIbmI) {
-        return { platformName: 'IBM i', analyzerName: 'IBM i NSD Analyzer', analyzerIcon: 'fa-solid fa-server' };
       }
       return { platformName: 'Cross-Platform', analyzerName: 'Generic NSD Analyzer', analyzerIcon: 'fa-solid fa-server' };
     }
 
     function extractNsdHostInfo(text) {
       const content = String(text || '');
-      const header = content.split(/\r?\n/).find(line => /^\s*<@@/.test(line));
-      const headerText = header ? content.slice(0, content.indexOf(header)) : content;
-      const match = headerText.match(/^\s*Host\s+Info\s*:\s*([^\r\n]+)/im);
-      return match ? match[1].trim() : '';
+      let lineStart = 0;
+      while (lineStart < content.length) {
+        let lineEnd = content.indexOf('\n', lineStart);
+        if (lineEnd < 0) lineEnd = content.length;
+        const line = content.slice(lineStart, lineEnd).replace(/\r$/, '');
+        if (/^\s*<@@/.test(line)) break;
+        const match = line.match(/^\s*Host\s+Info\s*[:=]\s*([^\r\n]+)/i);
+        if (match) return match[1].trim();
+        lineStart = lineEnd + 1;
+      }
+      return '';
     }
 
     function extractMetadata(text, sourceName) {
@@ -2718,10 +3560,17 @@
         crashPid: null,
         crashTid: null,
         crashArgs: null,
-        inputArguments: ''
+        inputArguments: '',
+        dataDir: '',
+        notesExecDir: ''
       };
 
       if (!text) return meta;
+
+      const dataDirMatch = text.match(/(?:^|\r?\n)\s*(?:Domino\s+Data\s+Directory|Data\s+Dir(?:ectory)?)\s*[:=]\s*([^\r\n]+)/i);
+      if (dataDirMatch) meta.dataDir = dataDirMatch[1].trim();
+      const notesExecDirMatch = text.match(/(?:^|\r?\n)\s*Notes\s+(?:Exec|Executable)\s+Dir(?:ectory)?\s*[:=]\s*([^\r\n]+)/i);
+      if (notesExecDirMatch) meta.notesExecDir = notesExecDirMatch[1].trim();
 
       const sInfoName = extractServerNameFromServerInfo(text);
       if (sInfoName) {
@@ -2738,7 +3587,7 @@
       const inputArgumentsMatch = text.match(/(?:^|\r?\n)\s*Input\s+arguments?\s*[:=]\s*([^\r\n]*)/i);
       if (inputArgumentsMatch) {
         meta.inputArguments = inputArgumentsMatch[1].trim();
-        if (/\b(?:Linux|AIX)\b/i.test(meta.platform)) {
+        if (/\b(?:Linux|AIX|IBM i|Solaris|UNIX|SunOS)\b/i.test(meta.platform)) {
           meta.arguments = meta.inputArguments;
           meta.hasNoArguments = !meta.arguments;
         }
@@ -2750,6 +3599,8 @@
       }
       if (/\bLinux\b/i.test(extractNsdHostInfo(text))) meta.platform = 'Linux';
       else if (/\bAIX\b/i.test(extractNsdHostInfo(text))) meta.platform = 'AIX';
+      else if (/\b(?:IBM\s*i|OS\/?400)\b/i.test(extractNsdHostInfo(text))) meta.platform = 'IBM i';
+      else if (/\b(?:Solaris|SunOS|UNIX)\b/i.test(extractNsdHostInfo(text))) meta.platform = 'Solaris';
 
       if (/\b(?:Linux|AIX)\b/i.test(meta.platform)) {
         const faultRecoveryBuild = extractNotesIniData(text).items.find(item => /^FaultRecovery_Build$/i.test(item.parameter));
@@ -2882,189 +3733,6 @@
       return result;
     }
 
-    function findLinuxFatalThread(text, staticHangLastId) {
-      if (!text) return null;
-
-      const headerPattern = /^\s*Thread\s+(\S+)\s+\(Thread\s+(.+?)\s+\(LWP\s+([^)]+)\)\)\s*:/i;
-      const targetId = String(staticHangLastId || '').replace(/^\//, '').toLowerCase();
-      let fatalThread = null;
-      let targetThread = null;
-      let currentThread = null;
-
-      const finishThread = endIndex => {
-        if (!currentThread) return;
-        currentThread.endIndex = endIndex;
-        if (currentThread.hasFatalError && !fatalThread) fatalThread = currentThread;
-        const ids = [
-          currentThread.threadInfo.threadNumber,
-          currentThread.threadInfo.tid,
-          currentThread.threadInfo.lwp
-        ];
-        if (!targetThread && targetId && ids.some(id =>
-          String(id || '').replace(/^\//, '').toLowerCase() === targetId
-        )) {
-          targetThread = currentThread;
-        }
-        currentThread = null;
-      };
-
-      const lines = text.split(/\r?\n/);
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        const headerMatch = line.match(headerPattern);
-        if (headerMatch) {
-          finishThread(i);
-          const threadNumber = headerMatch[1].trim();
-          const threadId = headerMatch[2].trim();
-          const lwp = headerMatch[3].trim();
-          currentThread = {
-            headerLine: line.trim(),
-            threadInfo: { proc: null, pid: null, tid: threadId || threadNumber, threadNumber, lwp },
-            startIndex: i,
-            hasFatalError: false
-          };
-          continue;
-        }
-
-        if (!currentThread) continue;
-        if (/^\s*(?:<@@|###\s*PASS\b)/i.test(line)) {
-          finishThread(i);
-          break;
-        }
-        if (/\bfatal_error\b/i.test(line)) currentThread.hasFatalError = true;
-      }
-      finishThread(lines.length);
-
-      const selectedThread = fatalThread || targetThread;
-      return selectedThread ? {
-        ...selectedThread,
-        lines: lines.slice(selectedThread.startIndex, selectedThread.endIndex)
-      } : null;
-    }
-
-    function findAixFatalThread(text, targetThread) {
-      if (!text) return null;
-      const targetProcess = targetThread?.process || null;
-      const targetPid = targetThread?.pid || null;
-      const targetTid = targetThread?.tid || null;
-
-      const isThreadHeader = line =>
-        /^\s*(?:#{1,3}\s*)?(?:\*\*\s*)?(?:FATAL\s+)?THREAD\b/i.test(line) &&
-        (/^\s*(?:#{1,3}\s*)?(?:\*\*\s*)?FATAL\s+THREAD\b/i.test(line) ||
-         /\b(?:\d+(?:\/\d+)?|0x[0-9a-f]+)\b/i.test(line) ||
-         /\[[^\]]+:[^\]]+\]/.test(line));
-      const sections = [];
-      let currentThread = null;
-
-      const finishThread = endIndex => {
-        if (!currentThread) return;
-        if (currentThread.hasStackFrames) {
-          sections.push({ ...currentThread, endIndex });
-        }
-        currentThread = null;
-      };
-
-      const lines = text.split(/\r?\n/);
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        if (isThreadHeader(line)) {
-          finishThread(i);
-          const bracketMatch = line.match(/\[\s*([^\]]+)\s*\]/);
-          const segments = bracketMatch ? bracketMatch[1].split(':').map(part => part.trim()) : [];
-          const processMatch = line.match(/::\s*([^\s,]+)\s+pid\s*=\s*([0-9a-fx]+)/i);
-          const nativeTidMatch = line.match(/\bpthr-id\s*=\s*(0x[0-9a-f]+|\d+)/i);
-          const threadIdMatch = nativeTidMatch ||
-                                line.match(/\b(?:native\s+)?(?:tid|lwp)\s*[:=]\s*(0x[0-9a-f]+|\d+)/i) ||
-                                line.match(/\bThread\s+(0x[0-9a-f]+)\b/i);
-          currentThread = {
-            headerLine: line.trim(),
-            threadInfo: {
-              proc: segments[0] || processMatch?.[1] || null,
-              pid: segments.length >= 3 ? segments[1] : processMatch?.[2] || null,
-              tid: segments.length >= 3 ? segments[2] : segments.length === 2 ? segments[1] : threadIdMatch?.[1] || null
-            },
-            startIndex: i,
-            hasStackFrames: false,
-            frameCount: 0,
-            hasFatalError: false
-          };
-          continue;
-        }
-
-        if (currentThread && /^\s*#{6,}\s*$/.test(line) && currentThread.hasStackFrames) {
-          finishThread(i);
-          continue;
-        }
-
-        if (currentThread && (/^\s*<@@/.test(line) ||
-                              /^\s*(?:###\s*)?PASS\s*[2-9]\b/i.test(line))) {
-          finishThread(i);
-          continue;
-        }
-        if (currentThread) {
-          if (/\bfatal_error\b/i.test(line)) {
-            currentThread.hasFatalError = true;
-            currentThread.hasStackFrames = true;
-          }
-          if (/\bat\s+0x[0-9a-f]+\b/i.test(line)) {
-            currentThread.frameCount++;
-            currentThread.hasStackFrames = true;
-          }
-        }
-      }
-      finishThread(lines.length);
-
-      if (!sections.length) return null;
-      const selectBestStack = candidates => {
-        if (candidates.length < 2) return candidates[0] || null;
-        return candidates.reduce((best, thread) => {
-          return thread.hasFatalError > best.hasFatalError ||
-                 (thread.hasFatalError === best.hasFatalError && thread.frameCount > best.frameCount) ? thread : best;
-        });
-      };
-      let selectedThread = null;
-      if (targetProcess || targetPid || targetTid) {
-        const matchesTarget = thread =>
-          (!targetProcess || procsMatch(thread.threadInfo.proc, targetProcess)) &&
-          (!targetPid || (thread.threadInfo.pid && pidsMatch(thread.threadInfo.pid, targetPid))) &&
-          (!targetTid || (thread.threadInfo.tid && tidsMatch(thread.threadInfo.tid, targetTid)));
-        const exactMatch = selectBestStack(sections.filter(matchesTarget));
-        if (exactMatch) selectedThread = exactMatch;
-
-        if (!selectedThread && targetPid && targetTid) {
-          selectedThread = selectBestStack(sections.filter(thread =>
-            thread.threadInfo.pid &&
-            thread.threadInfo.tid &&
-            pidsMatch(thread.threadInfo.pid, targetPid) &&
-            tidsMatch(thread.threadInfo.tid, targetTid)
-          ));
-        }
-        if (!selectedThread && targetPid) {
-          selectedThread = selectBestStack(sections.filter(thread =>
-            thread.threadInfo.pid &&
-            pidsMatch(thread.threadInfo.pid, targetPid) &&
-            (!targetProcess || !thread.threadInfo.proc || procsMatch(thread.threadInfo.proc, targetProcess))
-          ));
-        }
-        if (!selectedThread && targetTid) {
-          selectedThread = selectBestStack(sections.filter(thread =>
-            thread.threadInfo.tid &&
-            tidsMatch(thread.threadInfo.tid, targetTid) &&
-            (!targetProcess || !thread.threadInfo.proc || procsMatch(thread.threadInfo.proc, targetProcess))
-          ));
-        }
-        if (!selectedThread) selectedThread = selectBestStack(sections.filter(matchesTarget));
-      } else {
-        selectedThread = selectBestStack(sections);
-      }
-      if (!selectedThread) return null;
-      return {
-        headerLine: selectedThread.headerLine,
-        threadInfo: selectedThread.threadInfo,
-        lines: lines.slice(selectedThread.startIndex, selectedThread.endIndex)
-      };
-    }
-
     function extractFatalThreadHeaderInfo(text) {
       if (!text) return null;
 
@@ -3161,7 +3829,8 @@
 
       const targetStems = getTaskStems(affectedProcess);
       for (const stem of targetStems) {
-        const wordRegex = new RegExp(`(?:^|[^a-zA-Z0-9_])${stem}(?:$|[^a-zA-Z0-9_])`, 'i');
+        const escapedStem = stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const wordRegex = new RegExp(`(?:^|[^a-zA-Z0-9_])${escapedStem}(?:$|[^a-zA-Z0-9_])`, 'i');
         if (wordRegex.test(text)) {
           return true;
         }
@@ -3598,6 +4267,15 @@
       };
 
       const parseThreadHeader = line => {
+        const unixPstackMatch = line.match(/^\s*######\s*thread\s+(\d+\/\d+)\s*::\s*([^,]+),\s*pid=(0x[0-9a-f]+|\d+),\s*(?:lwp=(0x[0-9a-f]+|\d+),\s*)?tid=(0x[0-9a-f]+|\d+)/i);
+        if (unixPstackMatch) {
+          return {
+            processName: unixPstackMatch[2].trim(),
+            pid: unixPstackMatch[3],
+            tid: unixPstackMatch[5] || unixPstackMatch[4]
+          };
+        }
+
         const aixMatch = line.match(/^\s*#+\s*thread\s+(\d+)(?:\/\d+)?\s*::\s*([^\s,]+)\s+pid\s*=\s*(0x[0-9a-f]+|\d+)[^\r\n]*?\bpthr-id\s*=\s*(0x[0-9a-f]+|\d+)/i);
         if (aixMatch) {
           return {
@@ -3794,24 +4472,6 @@
       finishUnheadedStack();
 
       return longestThread;
-    }
-
-    function normalizeWindowsShutdownHangArguments(argumentsText) {
-      let pid = null;
-      let tid = null;
-      const normalizedArguments = String(argumentsText || '').replace(
-        /(-crashpid|-crashtid|-crashtip)(\s+)(0x[0-9a-f]+|[0-9a-f]+)\b/gi,
-        (argument, flag, spacing, value) => {
-          const digits = value.replace(/^0x/i, '');
-          const isHex = /^0x/i.test(value) || /[a-f]/i.test(digits);
-          const numericValue = BigInt(isHex ? `0x${digits}` : digits);
-          const normalizedValue = `0x${numericValue.toString(16)}`;
-          if (/^-crashpid$/i.test(flag)) pid = normalizedValue;
-          else tid = normalizedValue;
-          return `${flag}${spacing}${normalizedValue}`;
-        }
-      );
-      return { arguments: normalizedArguments, pid, tid };
     }
 
     function extractStackFramesDump(text, threadId, proc, pid) {
@@ -4423,28 +5083,276 @@
       };
     }
 
-    function extractClientServerSections(text) {
+    function extractClientServerSections(text, platform = '') {
       const notesIniData = extractNotesIniData(text);
-      const processListRaw = extractDelimited(text, /(?:System\s+Data|OS\s+Data|System\s+Information|Notes\s+Data)\s*->\s*Process(?:es|\s*List)?|<@@\s*[-=]*\s*Processes\b|(?:Running\s+)?Process\s+List\s*::/i);
-      const activeUsers = parseActiveUsers(extractDelimited(text, /System\s+Data\s*->\s*Active\s+Users\b/i));
+      const isIbmi = /\b(?:IBM\s*i|OS\/?400)\b/i.test(platform);
+      const isUnixLike = /\b(?:UNIX|Linux|AIX|Solaris|SunOS)\b/i.test(platform);
+      const currentProcs = isUnixLike ?
+        extractDelimited(text, /<@@\s*OS\s+Process\s+Table\s*->\s*Current\s+Procs\s*@@>/i) :
+        isIbmi ?
+          extractDelimited(text, /<@@\s*OS\s+Process\s+Table\s*->\s*Current\s+process\s*@@>/i) :
+        '';
+      const processListRaw = isUnixLike || isIbmi ? currentProcs :
+        extractDelimited(text, /(?:System\s+Data|OS\s+Data|System\s+Information|Notes\s+Data)\s*->\s*Process(?:es|\s*List)?|<@@\s*[-=]*\s*Processes\b|(?:Running\s+)?Process\s+List\s*::/i);
+      const parsedProcessList = isUnixLike ?
+        parseUnixProcessList(processListRaw) :
+        parseProcessList(processListRaw, new Map());
+      const activeUsers = isIbmi ?
+        parseIbmiProcessUsers(processListRaw) :
+        isUnixLike ?
+        parseUniqueProcessUsers(processListRaw, parsedProcessList.rows) :
+        parseActiveUsers(extractDelimited(text, /System\s+Data\s*->\s*Active\s+Users\b/i));
       const activeUsersByUid = new Map(activeUsers.rows.map(user => [user.uid, user.name]));
+      if (isUnixLike) {
+        parsedProcessList.rows.forEach(process => {
+          process.activeUser = activeUsersByUid.get(process.uid) || '';
+        });
+      }
+      const localDisks = isIbmi ?
+        extractDelimited(text, /<@@\s*System\s+Information\s*->\s*System\s+Status\s+Information\s*@@>/i) :
+        extractDelimited(text, isUnixLike ?
+        /<@@\s*System\s+Information\s*->\s*Local\s+Disks\s*@@>/i :
+        /System\s+Data\s*->\s*Local\s+Disks/i);
+      const systemInfoRaw = isIbmi ?
+        extractDelimited(text, /<@@\s*System\s+Information\s*->\s*System\s+Values\s*@@>/i) :
+        isUnixLike ?
+          extractBannerSection(text, 'System Information') :
+          extractDelimited(text, /System\s+Data\s*->\s*System\s+Info/i);
+      const systemInfoTable = isUnixLike ? parsePlatformSystemInformation(systemInfoRaw) : null;
+      const memorySizeLine = isUnixLike ?
+        systemInfoRaw.split(/\r?\n/).find(line => /^\s*Memory\s+size\s*:/i.test(line)) || '' :
+        '';
+      const memory = isUnixLike ?
+        parseKeyValueSection(memorySizeLine) :
+        isIbmi ?
+          parseIbmiPtfGroups(extractDelimited(text, /<@@\s*System\s+Information\s*->\s*List\s+of\s+PTF\s+groups\s+on\s+the\s+system\s*@@>/i)) :
+          parseKeyValueSection(extractDelimited(text, /Notes\s+Memory\s*->\s*Usage\s+Summary|Memory\s+Usage/i));
+      const userEnvironment = isUnixLike ?
+        extractDelimited(text, /<@@\s*Environment\s*->\s*Environment\s+for\s+User\s+notes\s*@@>/i) :
+        isIbmi ?
+          extractDelimited(text, /<@@\s*System\s+Information\s*->\s*LOTUS_SERVERS\s+Information\s*@@>/i) :
+          extractDelimited(text, /System\s+Data\s*->\s*Environment\s*->\s*User\s+Environment/i);
 
       return {
+        isIbmi,
         notesIni: notesIniData,
-        lastLog: extractDelimited(text, /Last\s+Console\s+Log\s+Messages/i),
-        memory: parseKeyValueSection(extractDelimited(text, /Notes\s+Memory\s*->\s*Usage\s+Summary|Memory\s+Usage/i)),
-        processList: parseProcessList(processListRaw, activeUsersByUid),
+        lastLog: isIbmi ?
+          extractIbmiConsoleEntries(text) :
+          extractDelimited(text, /Last\s+Console\s+Log\s+Messages/i),
+        joblog: isIbmi ?
+          extractDelimited(text, /<@@\s*Environment\s*->\s*Job\s+log\s+of\s+current\s+job\s*@@>/i) :
+          '',
+        memory,
+        processList: parsedProcessList,
         activeUsers,
-        shutdownHangProcesses: parsePidNbfSection(extractDelimited(text, /System\s+Data\s*->\s*Environment\s*->\s*[^@\r\n]*\bpid\.nbf\b/i)),
-        localDisks: extractDelimited(text, /System\s+Data\s*->\s*Local\s+Disks/i) || 'No Disk Information',
-        systemInfo: extractDelimited(text, /System\s+Data\s*->\s*System\s+Info/i) || 'No System Information',
-        userEnvironment: extractDelimited(text, /System\s+Data\s*->\s*Environment\s*->\s*User\s+Environment/i) || 'No User Environment',
+        shutdownHangProcesses: parsePidNbfSection(extractDelimited(text, isUnixLike ?
+          /<@@\s*Environment\s*->\s*pid\.nbf\s*@@>/i :
+          isIbmi ?
+            /<@@\s*Environment\s*->\s*pid\.nbf\s*@@>/i :
+            /System\s+Data\s*->\s*Environment\s*->\s*[^@\r\n]*\bpid\.nbf\b/i)),
+        localDisks: localDisks || 'No Disk Information',
+        systemInfo: isUnixLike ? '' : systemInfoRaw || 'No System Information',
+        systemInfoTable,
+        userEnvironment: userEnvironment || 'No User Environment',
         serverInfos: parseKeyValueSection(extractDelimited(text, /Server\s+Data\s*->\s*Server\s+Info/i)),
         serverStats: parseServerStats(extractDelimited(text, /Server\s+Data\s*->\s*Server\s+Statistics/i)),
         sharedHandleTables: parseKeyValueSection(extractDelimited(text, /Handle\s+Table\s+Info\s*::\s*\(Shared\)/i)),
         sharedMemoryStats: parseSharedMemoryStatsSection(extractDelimited(text, /Shared\s+Memory\s+Stats\s*::\s*\(Shared\)/i)),
         top10Shared: parseTop10Shared(text)
       };
+    }
+
+    function parseIbmiProcessUsers(raw) {
+      const users = new Map();
+      const addUser = value => {
+        const username = String(value || '').trim().replace(/[,:;]+$/, '');
+        if (username && !/^(?:user|username|jobuser|userid)$/i.test(username)) {
+          const key = username.toLowerCase();
+          if (!users.has(key)) users.set(key, username);
+        }
+      };
+      let columns = null;
+      for (const line of raw.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const fields = trimmed.split(/\s+/);
+        const normalized = fields.map(field => field.toLowerCase().replace(/[^a-z]/g, ''));
+        const userColumn = normalized.findIndex(field => /^(?:user|username|jobuser|userid)$/.test(field));
+        const jobColumn = normalized.findIndex(field => /^(?:job|jobname|jobnumber|jobid)$/.test(field));
+        if (userColumn >= 0 && jobColumn >= 0) {
+          columns = { user: userColumn, fields: normalized };
+          continue;
+        }
+        if (columns && fields.length >= columns.fields.length && !/^[-=]+$/.test(trimmed)) {
+          addUser(fields[columns.user]);
+        }
+
+        const qualifiedJob = trimmed.match(/\b\d{1,6}\/([^/\s]+)\/[^\s,;]+/);
+        if (qualifiedJob) addUser(qualifiedJob[1]);
+        const explicitUser = trimmed.match(/\b(?:JOB\s+)?USER(?:NAME)?\s*[:=]\s*([^\s,;]+)/i);
+        if (explicitUser) addUser(explicitUser[1]);
+      }
+      return {
+        rows: [...users.values()].map(username => ({ uid: username, name: username, raw: username })),
+        rawText: raw
+      };
+    }
+
+    function parseIbmiPtfGroups(raw) {
+      const lines = raw.split(/\r?\n/)
+        .map(line => line.trim())
+        .filter(line => line && !/^<@@|^@@>|^[-=]{3,}$/.test(line));
+      const uniqueLines = [...new Set(lines)];
+      return {
+        items: uniqueLines.map(line => ({ parameter: 'PTF Group', value: line })),
+        rawText: raw
+      };
+    }
+
+    function extractIbmiConsoleEntries(text) {
+      const consoleHeader = /^<@{10,}>\r?\nSection:\s*Domino Console Entries(?:\s*\(Time\s*[^)]*\))?\r?\n<@{10,}>/gim;
+      const summaryHeader = /^<@{10,}>\r?\nSection:\s*Summary(?:\s*\(Time\s*[^)]*\))?\r?\n<@{10,}>/gim;
+      const startMatch = consoleHeader.exec(text);
+      if (!startMatch) return '';
+      const contentStart = consoleHeader.lastIndex;
+      summaryHeader.lastIndex = contentStart;
+      const endMatch = summaryHeader.exec(text);
+      return text.slice(contentStart, endMatch ? endMatch.index : text.length).trim();
+    }
+
+    function parseUnixProcessList(raw) {
+      if (!raw) return { rows: [], rawText: '' };
+      const lines = raw.split(/\r?\n/);
+      let columns = null;
+      const rows = [];
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const fields = trimmed.split(/\s+/);
+        const headerPidIndex = fields.findIndex(field => /^pid$/i.test(field));
+        const headerPpidIndex = fields.findIndex(field => /^ppid$/i.test(field));
+        if (headerPidIndex >= 0 && headerPpidIndex >= 0) {
+          columns = fields.map(field => field.toLowerCase());
+          continue;
+        }
+        if (!columns) continue;
+        const pidIndex = columns.indexOf('pid');
+        const ppidIndex = columns.indexOf('ppid');
+        const usernameIndex = ['user', 'username', 'uid'].map(name => columns.indexOf(name)).find(index => index >= 0);
+        if (usernameIndex === undefined || fields.length <= Math.max(pidIndex, ppidIndex)) continue;
+        const commandIndex = ['cmd', 'command', 'args'].map(name => columns.indexOf(name)).find(index => index >= 0);
+        const statusIndex = ['stat', 's'].map(name => columns.indexOf(name)).find(index => index >= 0);
+        const timeIndex = columns.findIndex(name => /^(?:stime|start|time)$/.test(name));
+        const username = fields[usernameIndex];
+        const pid = fields[pidIndex];
+        if (!/^\d+$/.test(pid) || !username) continue;
+        rows.push({
+          info: '',
+          pid,
+          ppid: fields[ppidIndex] || '-',
+          uid: username,
+          activeUser: username,
+          stime: timeIndex === undefined || timeIndex < 0 ? '-' : fields[timeIndex] || '-',
+          command: commandIndex === undefined || commandIndex < 0 ? '' : fields.slice(commandIndex).join(' '),
+          status: statusIndex === undefined || statusIndex < 0 ? '' : fields[statusIndex] || '',
+          raw: line
+        });
+        if (rows.length >= 5000) break;
+      }
+      return { rows, rawText: raw };
+    }
+
+    function parseUniqueProcessUsers(raw, processRows) {
+      const users = new Map();
+      for (const process of processRows) {
+        const username = String(process.uid || '').trim();
+        if (!username || username === '-') continue;
+        if (!users.has(username.toLowerCase())) users.set(username.toLowerCase(), username);
+      }
+      return {
+        rows: [...users.values()].map(username => ({ uid: username, name: username, raw: username })),
+        rawText: raw
+      };
+    }
+
+    function extractBannerSection(text, name) {
+      const bannerPattern = /^<@{70,82}>\r?\nSection:\s*([^\r\n]+?)(?:\s*\((.*?)\))?\r?\n<@{70,82}>/gm;
+      let match;
+      while ((match = bannerPattern.exec(text)) !== null) {
+        if (match[1].trim().toLowerCase() !== name.toLowerCase()) continue;
+        const contentStart = bannerPattern.lastIndex;
+        const nextSection = bannerPattern.exec(text);
+        return text.slice(contentStart, nextSection ? nextSection.index : text.length).trim();
+      }
+      return '';
+    }
+
+    function parsePlatformSystemInformation(raw) {
+      if (!raw) return [];
+      const rows = [];
+      const addRow = (item, details) => {
+        const cleanDetails = String(details || '').trim();
+        if (cleanDetails && rows.length < 200 &&
+            !rows.some(row => row.item === item && row.details === cleanDetails)) {
+          rows.push({ item, details: cleanDetails });
+        }
+      };
+      const lines = raw.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      let currentInterface = '';
+      let inRoutes = false;
+
+      for (let index = 0; index < lines.length; index++) {
+        const line = lines[index];
+        const next = lines[index + 1] || '';
+        const interfaceMatch = line.match(/^(?:\d+:\s*)?([a-z][\w.-]*\d*):\s*(?:<[^>]*>|flags\s*=| mtu\b|$)/i);
+        if (interfaceMatch && !/^(?:filesystem|device|command)$/i.test(interfaceMatch[1])) {
+          currentInterface = interfaceMatch[1];
+          addRow('Network interface', line);
+          continue;
+        }
+
+        if (/^(?:uname(?:\s+-\S+)*|hostname|domainname|oslevel|lsb_release|cat\s+\/etc\/(?:os-release|redhat-release))\b/i.test(line)) {
+          const result = next && !/^(?:uname|hostname|oslevel|netstat|ifconfig|ip\s+addr)\b/i.test(next) ? next : '';
+          addRow(/oslevel/i.test(line) ? 'OS level' : /hostname/i.test(line) ? 'Hostname' : /uname/i.test(line) ? 'Kernel and architecture' : 'OS release', result ? `${line}\n${result}` : line);
+          if (result) index++;
+          continue;
+        }
+
+        if (/^(?:Linux|AIX|SunOS|Solaris|UNIX)\b/i.test(line)) {
+          addRow('Kernel and architecture', line);
+          continue;
+        }
+        if (/^(?:PRETTY_NAME|NAME|VERSION|VERSION_ID|ID|DISTRIB_DESCRIPTION)\s*=/i.test(line)) {
+          addRow('OS release', line);
+          continue;
+        }
+        if (/^(?:Architecture|Machine|CPU architecture)\s*[:=]/i.test(line) ||
+            /\b(?:x86_64|amd64|i[3-6]86|aarch64|ppc64(?:le)?|powerpc|sparc(?:64)?|sun4[umd])\b/i.test(line)) {
+          addRow('Architecture', line);
+          continue;
+        }
+        if (/^(?:inet|inet6)\b|^inet\s+addr:/i.test(line)) {
+          addRow(currentInterface ? `Address · ${currentInterface}` : 'Network address', line);
+          continue;
+        }
+        if (/^(?:ether|lladdr|HWaddr)\b/i.test(line)) {
+          addRow(currentInterface ? `MAC address · ${currentInterface}` : 'MAC address', line);
+          continue;
+        }
+        if (/^(?:netstat\s+-r|routing\s+table|destination\s+gateway|kernel\s+ip\s+routing)/i.test(line)) {
+          inRoutes = true;
+          addRow('Network routing', line);
+          continue;
+        }
+        if (inRoutes && /^(?:default|\S+\s+\S+\s+(?:UG|U|UH)\b)/.test(line)) {
+          addRow('Network route', line);
+          continue;
+        }
+        if (/^(?:processor\s*\d*|cpu(?:s| model)?|model name|number of processors)\s*[:=]/i.test(line)) {
+          addRow('Processor', line);
+        }
+      }
+      return rows;
     }
 
     // Comprehensive Notes.ini Extractor:
