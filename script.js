@@ -1770,11 +1770,8 @@
 
           if (file.size >= LARGE_LOG_BYTES) {
             const retainedLines = [];
-            const totalLines = await readLogLinesIncrementally(file, (line) => {
-              if (retainedLines.length < MAX_RETAINED_LOG_LINES) retainedLines.push(line);
-            });
+            await readLogLinesIncrementally(file, line => retainedLines.push(line));
             nsdRawContent = retainedLines.join('\n');
-            showToast(`Large NSD streamed safely. Showing the first ${MAX_RETAINED_LOG_LINES.toLocaleString()} of ${totalLines.toLocaleString()} lines.`, 'warning');
           } else {
             const buffer = await file.arrayBuffer();
             nsdRawContent = decodeFileBuffer(buffer);
@@ -1797,9 +1794,7 @@
             let text;
             if (file.size >= LARGE_LOG_BYTES) {
               const retainedLines = [];
-              await readLogLinesIncrementally(file, (line) => {
-                if (retainedLines.length < MAX_RETAINED_LOG_LINES) retainedLines.push(line);
-              });
+              await readLogLinesIncrementally(file, line => retainedLines.push(line));
               text = retainedLines.join('\n');
             } else {
               const buffer = await file.arrayBuffer();
@@ -2115,7 +2110,7 @@
         let fallbackSystemDb = null;
         let detectedNsfOp = '';
 
-        for (let i = stackStartIdx + 1; i < Math.min(lines.length, stackStartIdx + 450); i++) {
+        for (let i = stackStartIdx + 1; i < lines.length; i++) {
           const l = lines[i];
           if (isThreadHeaderLine(l) || /^<@@\s*/.test(l) || /^###\s*SECTION/i.test(l)) {
             break;
@@ -2181,7 +2176,7 @@
       for (let i = 0; i < lines.length; i++) {
         const l = lines[i];
         if (l.includes('Opened Databases') || l.includes('Open Database Table') || l.includes('NSF Open Database')) {
-          for (let j = i + 1; j < Math.min(lines.length, i + 300); j++) {
+          for (let j = i + 1; j < lines.length; j++) {
             const row = lines[j];
             if (/^<@@|###\s*SECTION/i.test(row)) break;
             const hasPidOrTid = Array.from(searchTokens).some(tok => row.includes(tok));
@@ -2216,12 +2211,11 @@
       const lines = content.split(/\r?\n/);
       const totalLines = lines.length;
 
-      const sample = content.substring(0, 10000);
       let osLabel = 'OS: Windows';
-      if (/OS400|IBM\s*i/i.test(sample)) osLabel = 'OS: IBM i (OS400)';
-      else if (/Linux/i.test(sample)) osLabel = 'OS: Linux';
-      else if (/AIX/i.test(sample)) osLabel = 'OS: AIX';
-      else if (/Solaris|SunOS/i.test(sample)) osLabel = 'OS: Solaris';
+      if (/OS400|IBM\s*i/i.test(content)) osLabel = 'OS: IBM i (OS400)';
+      else if (/Linux/i.test(content)) osLabel = 'OS: Linux';
+      else if (/AIX/i.test(content)) osLabel = 'OS: AIX';
+      else if (/Solaris|SunOS/i.test(content)) osLabel = 'OS: Solaris';
 
       const osDisplay = document.getElementById('os-display');
       if (osDisplay) osDisplay.textContent = osLabel;
@@ -2267,7 +2261,7 @@
       let faultingProcessName = 'Unknown Process';
       let panicString = 'None Detected';
 
-      for (let i = 0; i < Math.min(lines.length, 25000); i++) {
+      for (let i = 0; i < lines.length; i++) {
         const l = lines[i];
         if (/panic|fatal error|segmentation fault|access violation/i.test(l) && panicString === 'None Detected') {
           panicString = l.trim();
@@ -2293,7 +2287,7 @@
       }
 
       if (!aixLinuxHangDetected) {
-        for (let i = 0; i < Math.min(lines.length, 25000); i++) {
+        for (let i = 0; i < lines.length; i++) {
           const l = lines[i];
           if (/serverhang|statichang|static\s*hang/i.test(l)) {
             const parsed = parseAixLinuxServerHangLine(l);
@@ -3149,7 +3143,7 @@
       }
 
       if (panicStr === 'No Explicit PANIC String Found') {
-        for (let i = 0; i < Math.min(lines.length, 25000); i++) {
+        for (let i = 0; i < lines.length; i++) {
           const line = lines[i];
           if (/panic|fatal error|segmentation fault|access violation/i.test(line)) {
             panicStr = line.trim();
@@ -3541,11 +3535,8 @@
         const file = nsdFileInput.files[0];
         if (file.size >= LARGE_LOG_BYTES) {
           const retainedLines = [];
-          const totalLines = await readLogLinesIncrementally(file, (line) => {
-            if (retainedLines.length < MAX_RETAINED_LOG_LINES) retainedLines.push(line);
-          });
+          await readLogLinesIncrementally(file, line => retainedLines.push(line));
           textContent = retainedLines.join('\n');
-          showToast(`Large NSD cross-reference streamed safely. Using the first ${MAX_RETAINED_LOG_LINES.toLocaleString()} of ${totalLines.toLocaleString()} lines.`, 'warning');
         } else {
           const buffer = await file.arrayBuffer();
           textContent = decodeFileBuffer(buffer);

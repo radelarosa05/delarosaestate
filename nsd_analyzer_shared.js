@@ -76,7 +76,7 @@
             const commandIndex = columns.findIndex(value => /^(?:command|cmd|args)$/i.test(value));
             if (pidIndex >= 0 && ppidIndex >= 0 && fields.length > Math.max(pidIndex, ppidIndex)) {
               const commandAt = commandIndex >= 0 ? commandIndex : Math.max(pidIndex, ppidIndex) + 1;
-              if (processTree.length < 5000) processTree.push({
+              processTree.push({
                 username: fields[userIndex >= 0 ? userIndex : 0] || '',
                 status: statusIndex === undefined ? '' : fields[statusIndex] || '',
                 pid: fields[pidIndex],
@@ -87,7 +87,7 @@
             }
           }
           const generic = trimmed.match(/^(\S+)\s+(\S+)\s+(\d+)\s+(\d+)\s+(.+)$/);
-          if (generic && processTree.length < 5000) {
+          if (generic) {
             processTree.push({
               username: generic[1],
               status: generic[2],
@@ -126,7 +126,7 @@
         item.statusFields = [];
         for (const line of item.content.split(/\r?\n/)) {
           const mapping = line.match(/^\s*([0-9a-f]+-[0-9a-f]+)\s+([rwxps-]{4})\s+([0-9a-f]+)\s+(\S+)\s+(\d+)\s*(.*)$/i);
-          if (mapping && item.memoryMappings.length < 500) {
+          if (mapping) {
             item.memoryMappings.push({
               range: mapping[1],
               permissions: mapping[2],
@@ -135,17 +135,16 @@
               inode: mapping[5],
               path: mapping[6]
             });
-            if (/SYSV|shared\s+memory|shm/i.test(mapping[6]) && item.ipcSegments.length < 500) {
+            if (/SYSV|shared\s+memory|shm/i.test(mapping[6])) {
               item.ipcSegments.push({ range: mapping[1], identifier: mapping[6] });
             }
           }
           if (/\b(?:IPC\s+segment|shmid|shared\s+memory|SYSV|shmget)\b/i.test(line) &&
-              item.ipcSegments.length < 500 &&
               !item.ipcSegments.some(segment => segment.identifier === line.trim())) {
             item.ipcSegments.push({ range: '', identifier: line.trim() });
           }
           const status = line.match(/^\s*(VmSize|VmRSS|Threads|Sig[A-Za-z]+|ShdPnd|SigPnd|SigBlk|SigIgn|SigCgt)\s*:\s*(.+)$/i);
-          if (status && item.statusFields.length < 100) item.statusFields.push({ name: status[1], value: status[2].trim() });
+          if (status) item.statusFields.push({ name: status[1], value: status[2].trim() });
         }
       }
 
@@ -205,7 +204,7 @@
             thread.process = match[2];
             thread.pid = match[3];
           }
-          if (threads.length < 5000) threads.push(thread);
+          threads.push(thread);
         }
       }
 
@@ -220,13 +219,12 @@
           if (/\.nsf(?:$|[?#])/i.test(path)) fileDescriptorCounts.nsf++;
           if (/\.box(?:$|[?#])/i.test(path)) fileDescriptorCounts.box++;
           if (/\.dtf(?:$|[?#])/i.test(path)) fileDescriptorCounts.dtf++;
-          if (fdPaths.length < 5000) fdPaths.push(path);
+          fdPaths.push(path);
         }
       }
       const fileDescriptors = {
         paths: fdPaths,
         totalPaths: totalFileDescriptorPaths,
-        pathsTruncated: totalFileDescriptorPaths > fdPaths.length,
         counts: fileDescriptorCounts
       };
 
@@ -271,19 +269,19 @@
         else if (/^\S+\s+(?:pts\/|tty|console|:)\S*/i.test(line)) activeUsers.push(line);
       }
       const userEnvironment = {
-        accounts: userLines.filter(line => /^(?:uid=\d+|[a-z_][\w.-]*:x?:\d+:|user(?:name)?\s*[:=])/i.test(line)).slice(0, 500),
-        activeUsers: activeUsers.slice(0, 500),
-        limits: userLines.filter(line => /\bulimit\b|\b(?:open files|max user processes|stack size|core file size|data seg size|virtual memory)\b/i.test(line)).slice(0, 500),
-        raw: userInformation.slice(0, 100000)
+        accounts: userLines.filter(line => /^(?:uid=\d+|[a-z_][\w.-]*:x?:\d+:|user(?:name)?\s*[:=])/i.test(line)),
+        activeUsers,
+        limits: userLines.filter(line => /\bulimit\b|\b(?:open files|max user processes|stack size|core file size|data seg size|virtual memory)\b/i.test(line)),
+        raw: userInformation
       };
 
       const systemInformation = sectionText('System Information');
       const systemLines = systemInformation.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
       const systemInfo = {
-        kernelDetails: systemLines.filter(line => /(?:^|[\s:])(?:Linux|AIX|SunOS|Solaris|UNIX)\b|^\s*uname\b|^\s*oslevel\b/i.test(line)).slice(0, 500),
+        kernelDetails: systemLines.filter(line => /(?:^|[\s:])(?:Linux|AIX|SunOS|Solaris|UNIX)\b|^\s*uname\b|^\s*oslevel\b/i.test(line)),
         architecture: systemLines.find(line => /\b(?:x86_64|amd64|i[3-6]86|aarch64|ppc64(?:le)?|powerpc|sparc(?:64)?|sun4[umd])\b/i.test(line)) || '',
-        networkInterfaces: systemLines.filter(line => /\b(?:netstat|ifconfig|ip\s+addr|inet\s|ether\s|flags=)\b/i.test(line)).slice(0, 1000),
-        raw: systemInformation.slice(0, 100000)
+        networkInterfaces: systemLines.filter(line => /\b(?:netstat|ifconfig|ip\s+addr|inet\s|ether\s|flags=)\b/i.test(line)),
+        raw: systemInformation
       };
 
       const processTableText = sectionText('OS Process Table');
@@ -306,7 +304,7 @@
         const userColumn = ['user', 'uid'].map(name => processColumns.indexOf(name)).find(index => index >= 0);
         const statusColumn = ['stat', 's'].map(name => processColumns.indexOf(name)).find(index => index >= 0);
         const commandColumn = ['cmd', 'command', 'args'].map(name => processColumns.indexOf(name)).find(index => index >= 0);
-        if (osProcesses.length < 5000) osProcesses.push({
+        osProcesses.push({
           username: userColumn === undefined ? '' : fields[userColumn] || '',
           status: statusColumn === undefined ? '' : fields[statusColumn] || '',
           pid: fields[pidColumn],
@@ -318,8 +316,8 @@
       const extractMarkerContent = pattern => {
         const result = [];
         let match;
-        while (result.length < 20 && (match = pattern.exec(text)) !== null) {
-          result.push(match[1].slice(0, 30000).trim());
+        while ((match = pattern.exec(text)) !== null) {
+          result.push(match[1].trim());
         }
         return result;
       };
@@ -348,7 +346,7 @@
       if (poolSection) {
         const warningPattern = /^\s*WARNING\b[^\r\n]*/gim;
         let warningMatch;
-        while (memoryWarnings.length < 500 && (warningMatch = warningPattern.exec(poolSection.content)) !== null) {
+        while ((warningMatch = warningPattern.exec(poolSection.content)) !== null) {
           memoryWarnings.push(warningMatch[0].trim());
         }
         for (const line of poolSection.content.split(/\r?\n/)) {
@@ -363,7 +361,6 @@
             capacityPercent: Number(capacity[1]),
             line: line.trim()
           });
-          if (poolRows.length >= 500) break;
         }
       }
 
@@ -393,9 +390,7 @@
             allocations: labeledCount ? Number(labeledCount[1].replace(/,/g, '')) : numbers[1] || 0,
             line: line.trim()
           });
-          if (memoryBlocks.length >= 500) break;
         }
-        if (memoryBlocks.length >= 500) break;
       }
       const dpoolSection = memorySections.find(section => /DPOOL\s+Memory\s+Analysis/i.test(section.title));
       const dpoolMetrics = [];
@@ -405,7 +400,6 @@
           if (metric && /\b(?:segment|pool|mapped|allocation|memory|count|size)\b/i.test(metric[1])) {
             dpoolMetrics.push({ name: metric[1].trim(), value: metric[2].trim() });
           }
-          if (dpoolMetrics.length >= 500) break;
         }
       }
       const staticObjects = [];
@@ -419,9 +413,7 @@
             kind: /\block\b/i.test(line) ? 'Lock' : /\btask\b/i.test(line) ? 'Task context' : 'Object',
             line
           });
-          if (staticObjects.length >= 500) break;
         }
-        if (staticObjects.length >= 500) break;
       }
 
       const crashLine = text.match(/INFO:\s*Detected\s+a\s+crash\s+in\s+(.+?)\s*\(LWP\s+([^)]+)\)/i);
@@ -429,7 +421,7 @@
         const globalPattern = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`);
         const matches = [];
         let match;
-        while (matches.length < 100 && (match = globalPattern.exec(text)) !== null) {
+        while ((match = globalPattern.exec(text)) !== null) {
           matches.push(match[0].trim());
         }
         return matches;
@@ -494,10 +486,10 @@
         header,
         sectionNames: retainedSections.map(section => section.name),
         processTree,
-        osProcessTable: processTableText.slice(0, 100000),
+        osProcessTable: processTableText,
         osProcesses,
         diskUsage,
-        diskInformation: diskInformation.slice(0, 100000),
+        diskInformation,
         userEnvironment,
         systemInfo,
         pidNbf,
@@ -506,18 +498,16 @@
           title: item.title,
           process: item.process,
           pid: item.pid,
-          content: item.content.slice(0, 30000),
-          memoryMappings: item.memoryMappings.slice(0, 500),
-          ipcSegments: item.ipcSegments.slice(0, 500),
-          statusFields: item.statusFields.slice(0, 100),
-          truncated: item.content.length > 30000
+          content: item.content,
+          memoryMappings: item.memoryMappings,
+          ipcSegments: item.ipcSegments,
+          statusFields: item.statusFields
         })),
         threads,
         fileDescriptors,
         memorySections: memorySections.map(section => ({
           title: section.title,
-          content: section.content.slice(0, 30000),
-          truncated: section.content.length > 30000
+          content: section.content
         })),
         memoryWarnings,
         poolRows,

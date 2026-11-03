@@ -2,7 +2,165 @@
     let currentAnalysisData = null;
     let currentActiveDebugPlan = null;
     let currentPendingNsd = null;
-    const MAX_RENDERED_TABLE_ROWS = 500;
+    const NSD_STREAM_THRESHOLD_BYTES = 8 * 1024 * 1024;
+    const NSD_TEXT_PAGE_LINES = 250;
+    const NSD_TABLE_PAGE_ROWS = 100;
+    const paginatedTablePages = new Map();
+    const pendingNsdWorkerRequests = new Map();
+    let nsdParserWorker = null;
+    let nsdParserWorkerUnavailable = false;
+    let nextNsdWorkerRequestId = 0;
+    let nsdPreviewRequestId = 0;
+
+    function requestNsdParserWorker(action, payload) {
+      if (nsdParserWorkerUnavailable || typeof Worker === 'undefined') {
+        nsdParserWorkerUnavailable = true;
+        return Promise.reject(new Error('Background NSD analysis is unavailable in this browser context.'));
+      }
+
+      try {
+        if (!nsdParserWorker) {
+          nsdParserWorker = new Worker(new URL('nsd_analyzer_worker.js', window.location.href));
+          nsdParserWorker.onmessage = event => {
+            const request = pendingNsdWorkerRequests.get(event.data.id);
+            if (!request) return;
+            pendingNsdWorkerRequests.delete(event.data.id);
+            if (event.data.error) request.reject(new Error(event.data.error.message));
+            else request.resolve(event.data.result);
+          };
+          nsdParserWorker.onerror = event => {
+            event.preventDefault();
+            nsdParserWorkerUnavailable = true;
+            nsdParserWorker.terminate();
+            nsdParserWorker = null;
+            const error = new Error(event.message || 'The NSD analysis worker failed to load.');
+            pendingNsdWorkerRequests.forEach(request => request.reject(error));
+            pendingNsdWorkerRequests.clear();
+          };
+        }
+
+        const id = ++nextNsdWorkerRequestId;
+        return new Promise((resolve, reject) => {
+          pendingNsdWorkerRequests.set(id, { resolve, reject });
+          try {
+            nsdParserWorker.postMessage({ id, action, ...payload });
+          } catch (error) {
+            pendingNsdWorkerRequests.delete(id);
+            reject(error);
+          }
+        });
+      } catch (error) {
+        nsdParserWorkerUnavailable = true;
+        return Promise.reject(error);
+      }
+    }
+
+    function createPagerControls(key, totalItems, pageSize, itemLabel, onPageChange) {
+      const pageCount = Math.ceil(totalItems / pageSize);
+      if (pageCount <= 1) return null;
+
+      const page = Math.min(paginatedTablePages.get(key) || 0, pageCount - 1);
+      paginatedTablePages.set(key, page);
+      const controls = document.createElement('div');
+      controls.className = 'flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600';
+      controls.setAttribute('role', 'navigation');
+      controls.setAttribute('aria-label', `${itemLabel} pagination`);
+
+      const range = document.createElement('span');
+      const firstItem = page * pageSize + 1;
+      const lastItem = Math.min(totalItems, firstItem + pageSize - 1);
+      range.textContent = `Showing ${firstItem.toLocaleString()}–${lastItem.toLocaleString()} of ${totalItems.toLocaleString()} ${itemLabel} · Page ${page + 1} of ${pageCount}`;
+
+      const buttons = document.createElement('div');
+      buttons.className = 'flex items-center gap-1';
+      [
+        ['First', 0],
+        ['Previous', page - 1],
+        ['Next', page + 1],
+        ['Last', pageCount - 1]
+      ].forEach(([label, targetPage]) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'rounded border border-slate-300 bg-white px-2 py-1 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50';
+        button.textContent = label;
+        button.disabled = targetPage < 0 || targetPage >= pageCount || targetPage === page;
+        button.addEventListener('click', () => {
+          paginatedTablePages.set(key, targetPage);
+          onPageChange(targetPage);
+        });
+        buttons.append(button);
+      });
+
+      controls.append(range, buttons);
+      return controls;
+    }
+
+    function paginateRenderedTables() {
+      let tableIndex = 0;
+      document.querySelectorAll('#resultsView table').forEach(table => {
+        const body = table.tBodies[0];
+        if (!body) return;
+        const rows = Array.from(body.rows);
+        if (rows.length <= NSD_TABLE_PAGE_ROWS) return;
+
+        const key = `table:${tableIndex}`;
+        const controlsId = `table-pagination-${tableIndex++}`;
+        const page = Math.min(paginatedTablePages.get(key) || 0, Math.ceil(rows.length / NSD_TABLE_PAGE_ROWS) - 1);
+        paginatedTablePages.set(key, page);
+        const renderPage = pageNumber => {
+          body.replaceChildren(...rows.slice(pageNumber * NSD_TABLE_PAGE_ROWS, (pageNumber + 1) * NSD_TABLE_PAGE_ROWS));
+          document.getElementById(controlsId)?.remove();
+          const controls = createPagerControls(key, rows.length, NSD_TABLE_PAGE_ROWS, 'rows', renderPage);
+          if (controls) {
+            controls.id = controlsId;
+            table.parentNode.insertBefore(controls, table.nextSibling);
+          }
+        };
+        renderPage(page);
+      });
+    }
+
+    function paginateRenderedText() {
+      const targets = document.querySelectorAll('#resultsView pre, #resultsView [id^="content-sec"]');
+      targets.forEach((target, index) => {
+        const targetKey = target.id || `pre-${index}`;
+        const controlsId = `text-pagination-${targetKey}`;
+        document.getElementById(controlsId)?.remove();
+        if (Array.from(target.children).some(child => child.tagName !== 'BR')) return;
+
+        const text = Array.from(target.childNodes)
+          .map(node => node.nodeType === Node.ELEMENT_NODE && node.nodeName === 'BR' ? '\n' : node.textContent || '')
+          .join('') || target.textContent || '';
+        if (!text) return;
+
+        const pageStarts = [0];
+        let lineCount = 1;
+        let newlineIndex = text.indexOf('\n');
+        while (newlineIndex !== -1) {
+          lineCount++;
+          if (lineCount % NSD_TEXT_PAGE_LINES === 1 && newlineIndex + 1 < text.length) {
+            pageStarts.push(newlineIndex + 1);
+          }
+          newlineIndex = text.indexOf('\n', newlineIndex + 1);
+        }
+        if (text.endsWith('\n')) lineCount--;
+        if (lineCount <= NSD_TEXT_PAGE_LINES) return;
+
+        const key = `text:${targetKey}`;
+        const renderPage = page => {
+          const start = pageStarts[page];
+          const end = pageStarts[page + 1] ?? text.length;
+          target.textContent = text.slice(start, end);
+          document.getElementById(controlsId)?.remove();
+          const controls = createPagerControls(key, lineCount, NSD_TEXT_PAGE_LINES, 'lines', renderPage);
+          if (controls) {
+            controls.id = controlsId;
+            target.parentNode.insertBefore(controls, target.nextSibling);
+          }
+        };
+        renderPage(paginatedTablePages.get(key) || 0);
+      });
+    }
     const NSD_PREVIEW_SECTIONS = [
       { group: 'thread', id: 'wrapperThreadSummary', label: 'Process and thread summary' },
       { group: 'thread', id: 'wrapperOpenDb', label: 'Open databases' },
@@ -291,6 +449,11 @@
           usage: diskUsage,
           highUsage: highUsageDisks
         },
+        windowsDatabaseFindings: (data.windowsDatabaseFindings || []).map(finding => ({
+          database: finding.database,
+          noteIds: finding.noteIds,
+          possibleAgents: finding.possibleAgents
+        })),
         deterministicRecommendation: {
           rationale: plan.rationale,
           advice: plan.detailedAdvice,
@@ -457,7 +620,7 @@
           const noteIds = finding.noteIds.length ? finding.noteIds.join(', ') : 'not identified';
           const possibleAgent = finding.possibleAgents.length ? finding.possibleAgents.join(', ') : 'not identified';
           plan.actionSteps.push(
-            `Review ${finding.database} for NoteID(s) ${noteIds}; the selected virtual thread may be associated with ${possibleAgent}. Confirm the agent/task and document/replica state from Domino logs before making database changes.`
+            `Review ${finding.database} for unique NoteID(s) ${noteIds}; possible associated agent/process: ${possibleAgent}. Confirm the agent/task and document/replica state from Domino logs before making database changes.`
           );
         });
         plan.actionSteps.push(
@@ -718,6 +881,8 @@
     window.analyzePendingNsd = analyzePendingNsd;
     window.toggleNsdMetadata = toggleNsdMetadata;
     window.toggleBannerFatalStack = toggleBannerFatalStack;
+    window.parseNsdForWorker = parseNSD;
+    window.prepareNsdPreviewForWorker = prepareNsdPreviewForWorker;
 
     window.addEventListener('DOMContentLoaded', () => {
       setupFileHandlers();
@@ -766,19 +931,52 @@
       if (!file) return;
 
       showLoader(`Reading file: ${file.name}...`);
-
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const text = e.target.result;
-        setTimeout(() => {
-          prepareNsdAnalysis(text, file.name);
-        }, 150);
-      };
-      reader.onerror = () => {
+      readNsdFileFully(file).then(text => {
+        prepareNsdAnalysis(text, file.name);
+      }).catch(err => {
+        console.error(err);
         hideLoader();
-        nsdShowToast('Failed to read file', 'error');
-      };
-      reader.readAsText(file);
+        document.getElementById('uploadView').classList.remove('hidden');
+        document.getElementById('resultsView').classList.add('nsd-hidden');
+        document.getElementById('btnNewUpload').classList.add('hidden');
+        nsdShowToast(`Failed to read NSD file: ${err.message}`, 'error');
+      });
+    }
+
+    async function readNsdFileFully(file) {
+      if (file.size < NSD_STREAM_THRESHOLD_BYTES) {
+        return file.text();
+      }
+      if (!file.stream) {
+        return file.text();
+      }
+
+      const reader = file.stream().getReader();
+      const decoder = new TextDecoder();
+      const textChunks = [];
+      let bytesRead = 0;
+      let chunksRead = 0;
+
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          bytesRead += value.byteLength;
+          textChunks.push(decoder.decode(value, { stream: true }));
+          chunksRead++;
+          if (chunksRead % 16 === 0) {
+            const progress = file.size ? Math.min(99, Math.round((bytesRead / file.size) * 100)) : 0;
+            const status = document.getElementById('loaderStatus');
+            if (status) status.textContent = `Reading full NSD file: ${progress}%...`;
+            await new Promise(resolve => setTimeout(resolve, 0));
+          }
+        }
+        textChunks.push(decoder.decode());
+      } finally {
+        reader.releaseLock();
+      }
+
+      return textChunks.join('');
     }
 
     function toggleManualPaste() {
@@ -809,10 +1007,41 @@
     }
 
     function prepareNsdAnalysis(text, sourceName = 'NSD Log') {
+      if (!text.trim()) {
+        showNsdPreparationError(new Error('The NSD file contains no analyzable text.'));
+        return;
+      }
+
+      const requestId = ++nsdPreviewRequestId;
+      currentPendingNsd = null;
+      const request = { text, sourceName };
+      const previewPromise = requestNsdParserWorker('preview', request);
+      previewPromise.then(preview => {
+        if (requestId !== nsdPreviewRequestId) return;
+        finishNsdPreview(text, sourceName, preview);
+      }).catch(error => {
+        if (requestId !== nsdPreviewRequestId) return;
+        if (!nsdParserWorkerUnavailable) {
+          showNsdPreparationError(error);
+          return;
+        }
+        nsdShowToast('Background analysis is unavailable; NSD detection will run on the main thread.', 'warning');
+        try {
+          const metadata = extractMetadata(text, sourceName);
+          finishNsdPreview(text, sourceName, {
+            metadata,
+            conditionType: detectNsdConditionType(text, metadata),
+            analyzerKey: getNsdAnalyzerKey(metadata.platform)
+          });
+        } catch (fallbackError) {
+          showNsdPreparationError(fallbackError);
+        }
+      });
+    }
+
+    function finishNsdPreview(text, sourceName, preview) {
       try {
-        const metadata = extractMetadata(text, sourceName);
-        const conditionType = detectNsdConditionType(text, metadata);
-        const analyzerKey = getNsdAnalyzerKey(metadata.platform);
+        const { metadata, conditionType, analyzerKey } = preview;
         const analyzer = window.NsdPlatformAnalyzers?.[analyzerKey];
         if (!analyzer) throw new Error(`No NSD analyzer is registered for ${metadata.platform}.`);
         metadata.analyzerName = analyzer.label;
@@ -833,13 +1062,17 @@
         document.getElementById('nsdPreviewSectionSelector').open = true;
         hideLoader();
       } catch (err) {
-        console.error(err);
-        document.getElementById('uploadView').classList.remove('hidden');
-        document.getElementById('loaderView').classList.add('hidden');
-        document.getElementById('resultsView').classList.add('nsd-hidden');
-        document.getElementById('btnNewUpload').classList.add('hidden');
-        nsdShowToast('Error detecting NSD type: ' + err.message, 'error');
+        showNsdPreparationError(err);
       }
+    }
+
+    function showNsdPreparationError(error) {
+      console.error(error);
+      document.getElementById('uploadView').classList.remove('hidden');
+      document.getElementById('loaderView').classList.add('hidden');
+      document.getElementById('resultsView').classList.add('nsd-hidden');
+      document.getElementById('btnNewUpload').classList.add('hidden');
+      nsdShowToast('Error detecting NSD type: ' + error.message, 'error');
     }
 
     function analyzePendingNsd() {
@@ -850,14 +1083,21 @@
       document.getElementById('nsdAnalyzeControls').classList.add('hidden');
       showLoader('Analyzing the NSD and building diagnostic results...');
       const pending = currentPendingNsd;
-      setTimeout(() => {
-        processRawNSD(pending.text, pending.sourceName, pending.analyzerKey);
-      }, 50);
+      requestNsdParserWorker('parse', pending).then(parsed => {
+        processRawNSD(pending.text, pending.sourceName, pending.analyzerKey, parsed);
+      }).catch(error => {
+        if (nsdParserWorkerUnavailable) {
+          nsdShowToast('Background analysis is unavailable; parsing the full NSD on the main thread.', 'warning');
+          processRawNSD(pending.text, pending.sourceName, pending.analyzerKey);
+        } else {
+          processRawNSDError(error);
+        }
+      });
     }
 
-    function processRawNSD(text, sourceName = 'NSD Log', analyzerKey = null) {
+    function processRawNSD(text, sourceName = 'NSD Log', analyzerKey = null, parsedResult = null) {
       try {
-        const parsed = parseNSD(text, sourceName, analyzerKey);
+        const parsed = parsedResult || parseNSD(text, sourceName, analyzerKey);
         currentAnalysisData = parsed;
         nsdRawContent = text;
         nsdThreadTaskMap = {};
@@ -869,11 +1109,15 @@
         hideLoader();
         nsdShowToast('Analysis completed successfully!', 'success');
       } catch (err) {
-        console.error(err);
-        hideLoader();
-        document.getElementById('nsdAnalyzeControls').classList.remove('hidden');
-        nsdShowToast('Error analyzing log: ' + err.message, 'error');
+        processRawNSDError(err);
       }
+    }
+
+    function processRawNSDError(error) {
+      console.error(error);
+      hideLoader();
+      document.getElementById('nsdAnalyzeControls').classList.remove('hidden');
+      nsdShowToast('Error analyzing log: ' + error.message, 'error');
     }
 
     function showLoader(statusText) {
@@ -1159,6 +1403,7 @@
     }
 
     function renderAnalysis(data) {
+      paginatedTablePages.clear();
       document.getElementById('lndProcName').innerText = data.faultProcess || '';
       document.getElementById('lndProcPid').innerText = data.processPid || '';
       document.getElementById('lndThreadId').innerText = data.threadId || '';
@@ -1253,6 +1498,8 @@
       renderClientServerTab(data.clientServerData);
       renderBannerFatalStack(data);
       synthesizeDebugPlan(data);
+      paginateRenderedTables();
+      paginateRenderedText();
     }
 
     function renderPlatformAnalysis(data) {
@@ -1267,6 +1514,7 @@
       };
       Object.values(targets).forEach(target => target?.replaceChildren());
       if (!data?.isPlatformNsd) return;
+      let tableIndex = 0;
 
       const appendPre = (parent, text, className = '') => {
         if (!text) return;
@@ -1286,6 +1534,9 @@
           appendMessage(parent, 'No matching records found.');
           return;
         }
+        const pageKey = `platform-table-${parent.id || 'content'}-${tableIndex++}`;
+        const page = Math.min(paginatedTablePages.get(pageKey) || 0, Math.ceil(rows.length / NSD_TABLE_PAGE_ROWS) - 1);
+        paginatedTablePages.set(pageKey, page);
         const table = document.createElement('table');
         table.className = 'w-full text-left text-xs font-mono border border-slate-200';
         const thead = document.createElement('thead');
@@ -1299,7 +1550,7 @@
         });
         thead.append(heading);
         const tbody = document.createElement('tbody');
-        rows.slice(0, MAX_RENDERED_TABLE_ROWS).forEach(values => {
+        rows.slice(page * NSD_TABLE_PAGE_ROWS, (page + 1) * NSD_TABLE_PAGE_ROWS).forEach(values => {
           const row = document.createElement('tr');
           row.className = 'border-t border-slate-200';
           values.forEach(value => {
@@ -1312,9 +1563,8 @@
         });
         table.append(thead, tbody);
         parent.append(table);
-        if (rows.length > MAX_RENDERED_TABLE_ROWS) {
-          appendMessage(parent, `Showing ${MAX_RENDERED_TABLE_ROWS} of ${rows.length} records.`);
-        }
+        const controls = createPagerControls(pageKey, rows.length, NSD_TABLE_PAGE_ROWS, 'records', () => renderPlatformAnalysis(data));
+        if (controls) parent.append(controls);
       };
 
       const header = Object.entries(data.header || {}).filter(([, value]) => value);
@@ -1377,7 +1627,10 @@
       if (!data.threads.length && !data.processInfo.length) {
         appendMessage(targets.threads, 'No recognized process or thread stack sections found.');
       }
-      data.threads.slice(0, MAX_RENDERED_TABLE_ROWS).forEach(thread => {
+      const threadPageKey = 'platform-threads';
+      const threadPage = Math.min(paginatedTablePages.get(threadPageKey) || 0, Math.ceil(data.threads.length / NSD_TABLE_PAGE_ROWS) - 1);
+      paginatedTablePages.set(threadPageKey, threadPage);
+      data.threads.slice(threadPage * NSD_TABLE_PAGE_ROWS, (threadPage + 1) * NSD_TABLE_PAGE_ROWS).forEach(thread => {
         const details = document.createElement('details');
         details.className = 'mb-2 rounded border border-slate-200';
         const summary = document.createElement('summary');
@@ -1391,6 +1644,8 @@
         details.append(summary, content);
         targets.threads.append(details);
       });
+      const threadControls = createPagerControls(threadPageKey, data.threads.length, NSD_TABLE_PAGE_ROWS, 'threads', () => renderPlatformAnalysis(data));
+      if (threadControls) targets.threads.append(threadControls);
       data.processInfo.forEach(item => {
         const details = document.createElement('details');
         details.className = 'mb-2 rounded border border-slate-200';
@@ -1415,7 +1670,7 @@
         }
         const content = document.createElement('pre');
         content.className = 'max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-slate-50 p-2 font-mono text-[11px]';
-        content.textContent = `${item.content || 'No subsection content found.'}${item.truncated ? '\n[Section excerpt truncated at 30,000 characters]' : ''}`;
+        content.textContent = item.content || 'No subsection content found.';
         parsedContent.append(content);
         details.append(summary, parsedContent);
         targets.threads.append(details);
@@ -1427,17 +1682,11 @@
       descriptorSummary.textContent = `Paths: ${data.fileDescriptors.totalPaths} | .nsf: ${counts.nsf} | .box: ${counts.box} | .DTF: ${counts.dtf}`;
       targets.descriptors.append(descriptorSummary);
       if (data.fileDescriptors.paths.length) {
-        appendPre(targets.descriptors, data.fileDescriptors.paths.slice(0, MAX_RENDERED_TABLE_ROWS).join('\n'));
-        if (data.fileDescriptors.paths.length > MAX_RENDERED_TABLE_ROWS) {
-          appendMessage(targets.descriptors, `Showing ${MAX_RENDERED_TABLE_ROWS} of ${data.fileDescriptors.paths.length} paths.`);
-        }
-        if (data.fileDescriptors.pathsTruncated) {
-          appendMessage(targets.descriptors, 'The path list is capped at 5,000 entries; extension totals include all detected paths.');
-        }
+        appendPre(targets.descriptors, data.fileDescriptors.paths.join('\n'));
       }
 
       if (!data.memoryWarnings.length) appendMessage(targets.memory, 'No WARNING markers found in Pool Memory Analysis.');
-      data.memoryWarnings.slice(0, MAX_RENDERED_TABLE_ROWS).forEach(warning => appendPre(targets.memory, warning));
+      else appendPre(targets.memory, data.memoryWarnings.join('\n'));
       if (Object.keys(data.handleMetrics).length) {
         appendTable(targets.memory, ['Handle metric', 'Value'],
           Object.entries(data.handleMetrics).map(([name, value]) => [name, value]));
@@ -1469,7 +1718,7 @@
         summary.textContent = section.title;
         const content = document.createElement('pre');
         content.className = 'max-h-64 overflow-auto whitespace-pre-wrap break-words border-t border-slate-200 p-2 font-mono text-[11px]';
-        content.textContent = `${section.content || 'No subsection content found.'}${section.truncated ? '\n[Section excerpt truncated at 30,000 characters]' : ''}`;
+        content.textContent = section.content || 'No subsection content found.';
         details.append(summary, content);
         targets.memory.append(details);
       });
@@ -1495,6 +1744,7 @@
         diagnostics.push('No known semaphore or event wait stacks found.');
       }
       appendPre(targets.crash, diagnostics.join('\n'), 'max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-slate-950 p-3 font-mono text-[11px] text-slate-100');
+      paginateRenderedText();
     }
     function renderBannerFatalStack(data) {
       const container = document.getElementById('bannerFatalStackContainer');
@@ -1541,11 +1791,11 @@
       if (hasStackFrames) {
         const frameLines = stackText.split(/\r?\n/).filter(line => line.trim().length > 0);
         if (badge) badge.innerText = `${frameLines.length} frame${frameLines.length === 1 ? '' : 's'}`;
-        stackPre.innerText = stackText;
+        stackPre.textContent = stackText;
         container.classList.remove('hidden');
       } else {
         if (badge) badge.innerText = '0 frames';
-        stackPre.innerText = data.conditionType === 'HANG' || data.conditionType === 'SHUTDOWNHANG' ?
+        stackPre.textContent = data.conditionType === 'HANG' || data.conditionType === 'SHUTDOWNHANG' ?
           'No thread call stack frames were identified in the NSD.' :
           `No FATAL THREAD (Panic) call stack frames identified for ${data.faultProcess || 'abnormal termination'} (${data.threadId || 'N/A'}) in Pass 1.`;
       }
@@ -1588,7 +1838,10 @@
 
       const body = document.createElement('tbody');
       body.className = 'divide-y divide-slate-200 bg-white';
-      rows.slice(0, MAX_RENDERED_TABLE_ROWS).forEach(values => {
+      const pageKey = `ibmi:${container.id || 'table'}`;
+      const page = Math.min(paginatedTablePages.get(pageKey) || 0, Math.ceil(rows.length / NSD_TABLE_PAGE_ROWS) - 1);
+      paginatedTablePages.set(pageKey, page);
+      rows.slice(page * NSD_TABLE_PAGE_ROWS, (page + 1) * NSD_TABLE_PAGE_ROWS).forEach(values => {
         const row = document.createElement('tr');
         values.forEach(value => {
           const cell = document.createElement('td');
@@ -1600,12 +1853,8 @@
       });
       table.append(head, body);
       container.append(table);
-      if (rows.length > MAX_RENDERED_TABLE_ROWS) {
-        const note = document.createElement('p');
-        note.className = 'p-2 text-[11px] text-slate-500';
-        note.textContent = `Showing ${MAX_RENDERED_TABLE_ROWS} of ${rows.length} records.`;
-        container.append(note);
-      }
+      const controls = createPagerControls(pageKey, rows.length, NSD_TABLE_PAGE_ROWS, 'records', () => renderIbmITable(container, tableData, emptyMessage));
+      if (controls) container.append(controls);
     }
 
     function renderThreadProcessTab(data) {
@@ -1614,10 +1863,10 @@
       if (cOpenDb && bOpenDb) {
         if (data.openDatabases && data.openDatabases.length > 0) {
           bOpenDb.innerText = `${data.openDatabases.length} item${data.openDatabases.length === 1 ? '' : 's'}`;
-          cOpenDb.innerText = data.openDatabases.join('\n');
+          cOpenDb.textContent = data.openDatabases.join('\n');
         } else {
           bOpenDb.innerText = '0 items';
-          cOpenDb.innerText = `No open database(s) found for process ${data.faultProcess || 'N/A'} in Notes Data -> NSF Data -> Open Databases.`;
+          cOpenDb.textContent = `No open database(s) found for process ${data.faultProcess || 'N/A'} in Notes Data -> NSF Data -> Open Databases.`;
         }
       }
 
@@ -1663,7 +1912,7 @@
           if (bCollFilter) {
             bCollFilter.innerText = `Process Associated (${associatedCollCount})`;
           }
-          cColl.innerText = data.collectionsRaw || 'No collection(s) or view(s) found in log.';
+          cColl.textContent = data.collectionsRaw || 'No collection(s) or view(s) found in log.';
           filterCollectionsTable();
         }
       }
@@ -1674,10 +1923,10 @@
         if (data.handleTableRaw) {
           const hMatch = data.handleTableRaw.match(/Handles\s*=\s*(\d+)/i) || data.handleTableRaw.match(/Allocated\s+Handles\s*=\s*(\d+)/i);
           bHandle.innerText = hMatch ? `${hMatch[1]} handles` : 'Extracted';
-          cHandle.innerText = data.handleTableRaw;
+          cHandle.textContent = data.handleTableRaw;
         } else {
           bHandle.innerText = '0 items';
-          cHandle.innerText = `No handle table info found for process ${data.faultProcess} [PID: ${data.processPid}].`;
+          cHandle.textContent = `No handle table info found for process ${data.faultProcess} [PID: ${data.processPid}].`;
         }
       }
 
@@ -1693,7 +1942,7 @@
 
       if (cMmOs && bMmOs) {
         bMmOs.innerText = data.mmOsData?.rawSection ? 'Extracted' : '0 items';
-        cMmOs.innerText = data.mmOsData?.rawSection || 'Notes Data -> OS Data -> MM/OS Structure Information section was not found in this log.';
+        cMmOs.textContent = data.mmOsData?.rawSection || 'Notes Data -> OS Data -> MM/OS Structure Information section was not found in this log.';
 
         if (data.mmOsData) {
           if (elParsedVt) elParsedVt.innerText = data.mmOsData.staticHangVirtualThread || 'Not specified in StaticHang';
@@ -1777,10 +2026,10 @@
           if (data.matchedVirtualThreadHeader) displayTxt += `${data.matchedVirtualThreadHeader}\n`;
           if (data.matchedPThreadLine) displayTxt += `${data.matchedPThreadLine}\n`;
           displayTxt += data.virtualThreadsRaw || data.virtualThreads.map(v => v.raw).join('\n');
-          cVt.innerText = displayTxt.trim();
+          cVt.textContent = displayTxt.trim();
         } else {
           bVt.innerText = '0 items';
-          cVt.innerText = `No virtual thread(s) found mapped to VThread [${vtId}] / PThread [${ptId}].`;
+          cVt.textContent = `No virtual thread(s) found mapped to VThread [${vtId}] / PThread [${ptId}].`;
         }
       }
     }
@@ -1835,7 +2084,10 @@
           <tbody class="divide-y divide-slate-200 bg-white font-mono text-[11px]">
       `;
 
-      const visibleItems = items.slice(0, MAX_RENDERED_TABLE_ROWS);
+      const pageKey = 'nif-collections';
+      const page = Math.min(paginatedTablePages.get(pageKey) || 0, Math.ceil(items.length / NSD_TABLE_PAGE_ROWS) - 1);
+      paginatedTablePages.set(pageKey, page);
+      const visibleItems = items.slice(page * NSD_TABLE_PAGE_ROWS, (page + 1) * NSD_TABLE_PAGE_ROWS);
       visibleItems.forEach(item => {
         const isTargetProc = item.isProcessAssociated;
         const corruptUpper = String(item.corrupt).toUpperCase().trim();
@@ -1871,10 +2123,9 @@
       });
 
       tableHtml += `</tbody></table>`;
-      if (visibleItems.length < items.length) {
-        tableHtml += `<p class="p-2 text-[11px] text-slate-500">Showing the first ${MAX_RENDERED_TABLE_ROWS} rows. Use the filter to narrow results; all ${items.length} matching records are searchable.</p>`;
-      }
       tColl.innerHTML = tableHtml;
+      const controls = createPagerControls(pageKey, items.length, NSD_TABLE_PAGE_ROWS, 'collections', () => renderCollectionsTable(items));
+      if (controls) tColl.append(controls);
     }
 
     function renderCollectionUsersTable(items) {
@@ -1926,7 +2177,10 @@
           <tbody class="divide-y divide-slate-200 bg-white font-mono text-[11px]">
       `;
 
-      const visibleItems = items.slice(0, MAX_RENDERED_TABLE_ROWS);
+      const pageKey = 'nif-collection-users';
+      const page = Math.min(paginatedTablePages.get(pageKey) || 0, Math.ceil(items.length / NSD_TABLE_PAGE_ROWS) - 1);
+      paginatedTablePages.set(pageKey, page);
+      const visibleItems = items.slice(page * NSD_TABLE_PAGE_ROWS, (page + 1) * NSD_TABLE_PAGE_ROWS);
       visibleItems.forEach(item => {
         const isTargetProc = item.isProcessAssociated;
         const remoteUpper = String(item.remote).toUpperCase().trim();
@@ -1960,10 +2214,9 @@
       });
 
       tableHtml += `</tbody></table>`;
-      if (visibleItems.length < items.length) {
-        tableHtml += `<p class="p-2 text-[11px] text-slate-500">Showing the first ${MAX_RENDERED_TABLE_ROWS} rows. Use the filter to narrow results; all ${items.length} matching records are searchable.</p>`;
-      }
       tUsers.innerHTML = tableHtml;
+      const controls = createPagerControls(pageKey, items.length, NSD_TABLE_PAGE_ROWS, 'users', () => renderCollectionUsersTable(items));
+      if (controls) tUsers.append(controls);
     }
 
     function setCollectionScope(scope) {
@@ -1991,6 +2244,8 @@
     }
 
     function filterCollectionsTable() {
+      paginatedTablePages.set('nif-collections', 0);
+      paginatedTablePages.set('nif-collection-users', 0);
       const q = (document.getElementById('filterCollectionsInput')?.value || '').toLowerCase().trim();
 
       let datasetColl = globalCollectionsList;
@@ -2048,7 +2303,7 @@
       if (data.top10Sections && data.top10Sections.length > 0) {
         const totalEntries = data.top10Sections.reduce((acc, s) => acc + s.rows.length, 0);
         bTop10.innerText = `${data.top10Sections.length} table${data.top10Sections.length === 1 ? '' : 's'} (${totalEntries} blocks)`;
-        cTop10.innerText = data.top10Raw;
+        cTop10.textContent = data.top10Raw;
 
         let html = '';
         data.top10Sections.forEach(sec => {
@@ -2117,7 +2372,7 @@
       } else {
         bTop10.innerText = '0 items';
         tTop10.innerHTML = `<div class="p-4 text-xs font-sans text-slate-500 bg-slate-50 rounded-lg border border-slate-200">No Top 10 Memory Block Usage sections recorded for process <strong>${nsdEscapeHtml(data.faultProcess || 'N/A')}</strong>.</div>`;
-        cTop10.innerText = `No Top 10 Memory Block Usage sections recorded for process ${data.faultProcess || 'N/A'}.`;
+        cTop10.textContent = `No Top 10 Memory Block Usage sections recorded for process ${data.faultProcess || 'N/A'}.`;
       }
     }
 
@@ -2147,14 +2402,14 @@
             bNotes.innerText = 'None';
             bNotes.className = 'text-[10px] px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 font-mono font-semibold';
           }
-          if (cNotes) cNotes.innerText = 'None (No Notes.ini section found in log)';
+          if (cNotes) cNotes.textContent = 'None (No Notes.ini section found in log)';
           renderNotesIniTable([], false, '');
         } else {
           if (bNotes) {
             bNotes.innerText = `${globalNotesIniItems.length} parameters`;
             bNotes.className = 'text-[10px] px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 font-mono';
           }
-          if (cNotes) cNotes.innerText = cs.notesIni.rawText || 'None';
+          if (cNotes) cNotes.textContent = cs.notesIni.rawText || 'None';
           renderNotesIniTable(globalNotesIniItems, true, globalNotesIniPath);
         }
       }
@@ -2165,14 +2420,14 @@
         const text = cs.lastLog || '';
         const lines = text ? text.split(/\r?\n/).length : 0;
         lastLogBadge.innerText = `${lines} lines`;
-        lastLogPre.innerText = text || 'No console log entries found.';
+        lastLogPre.textContent = text || 'No console log entries found.';
       }
 
       if (cs.memory) {
         globalMemoryItems = cs.memory.items || [];
         document.getElementById('badge-secCsMemory').innerText =
           `${globalMemoryItems.length} ${cs.isIbmi ? 'groups' : 'metrics'}`;
-        document.getElementById('content-secCsMemory').innerText =
+        document.getElementById('content-secCsMemory').textContent =
           cs.memory.rawText || (cs.isIbmi ? 'No PTF groups found.' : 'No memory usage summary found.');
         renderMemoryTable(globalMemoryItems);
       }
@@ -2254,7 +2509,7 @@
       if (cs.serverInfos) {
         globalServerInfoItems = cs.serverInfos.items || [];
         document.getElementById('badge-secCsServerInfos').innerText = `${globalServerInfoItems.length} parameters`;
-        document.getElementById('content-secCsServerInfos').innerText = cs.serverInfos.rawText || 'No server info found.';
+        document.getElementById('content-secCsServerInfos').textContent = cs.serverInfos.rawText || 'No server info found.';
         renderServerInfoTable(globalServerInfoItems);
       }
 
@@ -2262,14 +2517,14 @@
         globalServerStatsData = cs.serverStats;
         currentSelectedStatsCategory = 'ALL';
         document.getElementById('badge-secCsServerStats').innerText = `${cs.serverStats.totalCount} stats`;
-        document.getElementById('content-secCsServerStats').innerText = cs.serverStats.rawText || 'No server statistics found.';
+        document.getElementById('content-secCsServerStats').textContent = cs.serverStats.rawText || 'No server statistics found.';
         renderServerStatsCategories();
       }
 
       if (cs.sharedHandleTables) {
         globalSharedHandleTableItems = cs.sharedHandleTables.items || [];
         document.getElementById('badge-secCsSharedHandleTables').innerText = `${globalSharedHandleTableItems.length} parameters`;
-        document.getElementById('content-secCsSharedHandleTables').innerText = cs.sharedHandleTables.rawText || 'No Shared Handle Tables info found.';
+        document.getElementById('content-secCsSharedHandleTables').textContent = cs.sharedHandleTables.rawText || 'No Shared Handle Tables info found.';
         renderSharedHandleTable(globalSharedHandleTableItems);
       }
 
@@ -2278,7 +2533,7 @@
         globalSharedMemoryStatsItems = cs.sharedMemoryStats.items || [];
         const poolCount = globalSharedMemoryStatsRows.length;
         document.getElementById('badge-secCsSharedMemoryStats').innerText = `${poolCount > 0 ? poolCount : globalSharedMemoryStatsItems.length} ${poolCount > 0 ? 'pools' : 'parameters'}`;
-        document.getElementById('content-secCsSharedMemoryStats').innerText = cs.sharedMemoryStats.rawText || 'No shared memory statistics found.';
+        document.getElementById('content-secCsSharedMemoryStats').textContent = cs.sharedMemoryStats.rawText || 'No shared memory statistics found.';
         renderSharedMemoryStatsTable(globalSharedMemoryStatsRows, globalSharedMemoryStatsItems);
       }
 
@@ -2421,7 +2676,7 @@
         procBadge.innerText = `${globalProcessListRows.length} tasks`;
       }
       if (procRaw) {
-        procRaw.innerText = globalProcessListRawText || 'No processes found in System Data -> Processes.';
+        procRaw.textContent = globalProcessListRawText || 'No processes found in System Data -> Processes.';
       }
 
       filterProcessListTable();
@@ -2462,7 +2717,10 @@
 
       const targetProc = currentAnalysisData?.faultProcess ? currentAnalysisData.faultProcess.toLowerCase().replace(/\.exe$/i, '').trim() : '';
       const targetPid = currentAnalysisData?.processPid ? String(currentAnalysisData.processPid).trim().toLowerCase() : '';
-      const visibleRows = rows.slice(0, MAX_RENDERED_TABLE_ROWS);
+      const pageKey = 'cs-process-list';
+      const page = Math.min(paginatedTablePages.get(pageKey) || 0, Math.ceil(rows.length / NSD_TABLE_PAGE_ROWS) - 1);
+      paginatedTablePages.set(pageKey, page);
+      const visibleRows = rows.slice(page * NSD_TABLE_PAGE_ROWS, (page + 1) * NSD_TABLE_PAGE_ROWS);
 
       let tableHtml = `
         <table class="w-full text-left font-sans text-xs border border-slate-200 rounded-lg overflow-hidden">
@@ -2507,10 +2765,9 @@
       });
 
       tableHtml += `</tbody></table>`;
-      if (visibleRows.length < rows.length) {
-        tableHtml += `<p class="p-2 text-[11px] text-slate-500">Showing the first ${MAX_RENDERED_TABLE_ROWS} rows. Use the filter to narrow results; all ${rows.length} matching records are searchable.</p>`;
-      }
       procTable.innerHTML = tableHtml;
+      const controls = createPagerControls(pageKey, rows.length, NSD_TABLE_PAGE_ROWS, 'processes', () => renderProcessListRows(rows));
+      if (controls) procTable.append(controls);
     }
 
     function setProcessListViewMode(mode) {
@@ -2525,7 +2782,7 @@
       const raw = document.getElementById('content-secCsActiveUsers');
       const table = document.getElementById('table-secCsActiveUsers');
       if (badge) badge.innerText = `${globalActiveUserRows.length} users`;
-      if (raw) raw.innerText = globalActiveUsersRawText || 'No active users found in System Data -> Active Users.';
+      if (raw) raw.textContent = globalActiveUsersRawText || 'No active users found in System Data -> Active Users.';
       if (!table) return;
 
       if (globalActiveUserRows.length === 0) {
@@ -2566,7 +2823,7 @@
       const raw = document.getElementById('content-secCsShutdownHangProcesses');
       const table = document.getElementById('table-secCsShutdownHangProcesses');
       if (badge) badge.innerText = `${globalShutdownHangProcessRows.length} processes`;
-      if (raw) raw.innerText = globalShutdownHangProcessRawText || 'No pid.nbf data found in System Data -> Environment.';
+      if (raw) raw.textContent = globalShutdownHangProcessRawText || 'No pid.nbf data found in System Data -> Environment.';
       if (!table) return;
 
       if (globalShutdownHangProcessRows.length === 0) {
@@ -2932,7 +3189,7 @@
       if (data.sections && data.sections.length > 0) {
         const totalEntries = data.sections.reduce((acc, s) => acc + s.rows.length, 0);
         if (badge) badge.innerText = `${data.sections.length} tables (${totalEntries} blocks)`;
-        rawDiv.innerText = data.rawText;
+        rawDiv.textContent = data.rawText;
 
         let html = '';
         data.sections.forEach(sec => {
@@ -2976,7 +3233,7 @@
       } else {
         if (badge) badge.innerText = '0 items';
         tableDiv.innerHTML = `<div class="p-4 text-xs font-sans text-slate-500 bg-slate-50 rounded-lg border border-slate-200">No Top 10 Shared Memory Block Usage sections found.</div>`;
-        rawDiv.innerText = 'No Top 10 Shared Memory Block Usage sections found.';
+        rawDiv.textContent = 'No Top 10 Shared Memory Block Usage sections found.';
       }
     }
 
@@ -3012,7 +3269,7 @@
       toggleViewPair('table-secTop10Memory', 'content-secTop10Memory', 'btnTop10Table', 'btnTop10Raw', mode === 'table');
     }
 
-    function renderStackFramesDump(data) {
+    function renderStackFramesDump(data, updateRawText = true) {
       const bStack = document.getElementById('badge-secStackFrames');
       const cStack = document.getElementById('content-secStackFrames');
       const listStack = document.getElementById('list-secStackFrames');
@@ -3023,10 +3280,14 @@
 
       if (frames.length > 0) {
         bStack.innerText = `${frames.length} frame${frames.length === 1 ? '' : 's'}`;
-        cStack.innerText = rawText;
+        if (updateRawText) cStack.textContent = rawText;
 
+        const pageKey = 'stack-frames-pass2';
+        const page = Math.min(paginatedTablePages.get(pageKey) || 0, Math.ceil(frames.length / NSD_TABLE_PAGE_ROWS) - 1);
+        paginatedTablePages.set(pageKey, page);
         let listHtml = '';
-        frames.forEach((frame, idx) => {
+        frames.slice(page * NSD_TABLE_PAGE_ROWS, (page + 1) * NSD_TABLE_PAGE_ROWS).forEach((frame, frameOffset) => {
+          const idx = page * NSD_TABLE_PAGE_ROWS + frameOffset;
           const numStr = String(idx + 1).padStart(2, '0');
           const text = frame.raw;
           const addr = frame.address || '-';
@@ -3075,20 +3336,31 @@
         });
 
         listStack.innerHTML = listHtml;
+        const controls = createPagerControls(pageKey, frames.length, NSD_TABLE_PAGE_ROWS, 'frames', () => renderStackFramesDump(data, false));
+        if (controls) listStack.append(controls);
       } else if (data.stackFramesDump && !data.stackFramesDump.startsWith('No fatal thread')) {
         // Fallback to Pass 1 if Pass 2 is missing
         const lines = data.stackFramesDump.split(/\r?\n/).filter(l => l.trim().length > 0);
         bStack.innerText = `${lines.length} frames (Pass 1)`;
-        cStack.innerText = data.stackFramesDump;
-        listStack.innerHTML = lines.map((l, i) => `
+        if (updateRawText) cStack.textContent = data.stackFramesDump;
+        const pageKey = 'stack-frames-pass1';
+        const page = Math.min(paginatedTablePages.get(pageKey) || 0, Math.ceil(lines.length / NSD_TABLE_PAGE_ROWS) - 1);
+        paginatedTablePages.set(pageKey, page);
+        const visibleLines = lines.slice(page * NSD_TABLE_PAGE_ROWS, (page + 1) * NSD_TABLE_PAGE_ROWS);
+        listStack.innerHTML = visibleLines.map((l, offset) => {
+          const i = page * NSD_TABLE_PAGE_ROWS + offset;
+          return `
           <div class="px-3 py-2 flex items-center gap-3 hover:bg-slate-900/80 transition font-mono text-xs">
             <span class="w-7 text-center font-bold text-slate-500 text-[11px]">${String(i + 1).padStart(2, '0')}</span>
             <span class="text-slate-200">${nsdEscapeHtml(l)}</span>
           </div>
-        `).join('');
+        `;
+        }).join('');
+        const controls = createPagerControls(pageKey, lines.length, NSD_TABLE_PAGE_ROWS, 'frames', () => renderStackFramesDump(data, false));
+        if (controls) listStack.append(controls);
       } else {
         bStack.innerText = '0 frames';
-        cStack.innerText = 'No Pass 2 stack frames dump (| .... |) found in this log.';
+        if (updateRawText) cStack.textContent = 'No Pass 2 stack frames dump (| .... |) found in this log.';
         listStack.innerHTML = `
           <div class="p-4 text-xs font-sans text-slate-400 text-center space-y-1">
             <div class="font-semibold text-slate-300">No Pass 2 stack frames dump identified.</div>
@@ -3355,6 +3627,17 @@
         extractVirtualThreadsForFatalThread(text, faultProcess, processPid, threadId, null, mmOsData.staticHangVThreadId, mmOsData.staticHangVThreadRaw, mmOsData.staticHangNativeTid, mmOsData.staticHangNativeRaw) :
         { items: [], rawText: '', matchedHeader: '', matchedPThread: '', vThreadId: null, pThreadId: null };
 
+      const virtualThreadMatchesTarget = virtualThreadsData.items.length > 0 && (
+        [threadId, mmOsData.staticHangNativeTid].some(targetTid =>
+          targetTid && virtualThreadsData.pThreadId && tidsMatch(targetTid, virtualThreadsData.pThreadId)
+        ) ||
+        (mmOsData.staticHangVThreadId && virtualThreadsData.vThreadId &&
+          tidsMatch(mmOsData.staticHangVThreadId, virtualThreadsData.vThreadId))
+      );
+      const windowsDatabaseFindings = analyzerKey === 'windows' && virtualThreadMatchesTarget ?
+        window.NsdPlatformAnalyzers?.windows?.extractVirtualThreadDatabaseFindings(virtualThreadsData, meta.dataDir) || [] :
+        [];
+
       const openDatabases = faultProcess ?
         extractDatabasesByProcessAndThread(text, faultProcess, processPid, threadId, virtualThreadsData) :
         [];
@@ -3439,6 +3722,7 @@
         threadId,
         crashArgs: meta.crashArgs || '',
         mmOsData,
+        windowsDatabaseFindings,
         openDatabases,
         collectionsList: collectionsData.items,
         collectionUsersList: collectionsData.collectionUsersList || [],
@@ -3460,6 +3744,16 @@
         platformData,
         analyzerKey
       };
+    }
+
+    function prepareNsdPreviewForWorker(text, sourceName) {
+      const metadata = extractMetadata(text, sourceName);
+      const conditionType = detectNsdConditionType(text, metadata);
+      const analyzerKey = getNsdAnalyzerKey(metadata.platform);
+      const analyzer = window.NsdPlatformAnalyzers?.[analyzerKey];
+      if (!analyzer) throw new Error(`No NSD analyzer is registered for ${metadata.platform}.`);
+      metadata.analyzerName = analyzer.label;
+      return { metadata, conditionType, analyzerKey };
     }
 
     function parsePlatformNsd(text, metadata, analyzerKey, conditionType) {
@@ -3567,7 +3861,7 @@
 
       if (!text) return meta;
 
-      const dataDirMatch = text.match(/(?:^|\r?\n)\s*(?:Domino\s+Data\s+Directory|Data\s+Dir(?:ectory)?)\s*[:=]\s*([^\r\n]+)/i);
+      const dataDirMatch = text.match(/(?:^|\r?\n)\s*(?:Domino\s+Data\s+Directory|Data\s+Dir(?:ectory)?|Directory)\s*[:=]\s*([^\r\n]+)/i);
       if (dataDirMatch) meta.dataDir = dataDirMatch[1].trim();
       const notesExecDirMatch = text.match(/(?:^|\r?\n)\s*Notes\s+(?:Exec|Executable)\s+Dir(?:ectory)?\s*[:=]\s*([^\r\n]+)/i);
       if (notesExecDirMatch) meta.notesExecDir = notesExecDirMatch[1].trim();
@@ -5257,7 +5551,6 @@
           status: statusIndex === undefined || statusIndex < 0 ? '' : fields[statusIndex] || '',
           raw: line
         });
-        if (rows.length >= 5000) break;
       }
       return { rows, rawText: raw };
     }
@@ -5290,10 +5583,12 @@
     function parsePlatformSystemInformation(raw) {
       if (!raw) return [];
       const rows = [];
+      const seenRows = new Set();
       const addRow = (item, details) => {
         const cleanDetails = String(details || '').trim();
-        if (cleanDetails && rows.length < 200 &&
-            !rows.some(row => row.item === item && row.details === cleanDetails)) {
+        const key = `${item}\u0000${cleanDetails}`;
+        if (cleanDetails && !seenRows.has(key)) {
+          seenRows.add(key);
           rows.push({ item, details: cleanDetails });
         }
       };
@@ -5859,6 +6154,8 @@ Type TotalSize Count Typename
 .Mapped To: PThread [ nRouter: 71794: 6bc54 ]
 ..    SOBJ: addr=0x0e5c0ea8, h=0x80020064 t=0xc821 (BLK_CLIENT_OPENSESSION_TIME)
 ..    file: fd: 2504, E:\\Lotus\\Domino\\data\\mail16.box
+..    NoteID=0x0000A512
+..    Agent=MailRouterAgent
 
 <@@ ------ Notes.ini Configuration ------ @@>
 ServerTasks=Router,Update,AMgr,Adminp,HTTP

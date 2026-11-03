@@ -50,7 +50,7 @@
     if (headerIndex < 0) {
       return {
         columns: ['Details'],
-        rows: lines.slice(0, 5000).map(line => [line]),
+        rows: lines.map(line => [line]),
         rawText: raw
       };
     }
@@ -67,7 +67,6 @@
       }
       while (fields.length < columns.length) fields.push('');
       rows.push(fields.slice(0, columns.length));
-      if (rows.length >= 5000) break;
     }
     return { columns, rows, rawText: raw };
   }
