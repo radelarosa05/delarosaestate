@@ -11,6 +11,7 @@
     let nsdParserWorkerUnavailable = false;
     let nextNsdWorkerRequestId = 0;
     let nsdPreviewRequestId = 0;
+    let nsdBatchReviewFindings = [];
 
     function requestNsdParserWorker(action, payload) {
       if (nsdParserWorkerUnavailable || typeof Worker === 'undefined') {
@@ -172,6 +173,7 @@
       { group: 'thread', id: 'wrapperStackDump', label: 'Stack frames dump' },
       { group: 'thread', id: 'wrapperVirtualThreads', label: 'Virtual threads' },
       { group: 'clientServer', id: 'wrapperCsLocalDisks', label: 'Disk information' },
+      { group: 'clientServer', id: 'wrapperCsDirectoryListing', label: 'Directory listing' },
       { group: 'clientServer', id: 'wrapperCsSystemInfo', label: 'System information' },
       { group: 'clientServer', id: 'wrapperCsUserEnvironment', label: 'User environment' },
       { group: 'clientServer', id: 'wrapperCsNotesIni', label: 'Notes.ini' },
@@ -187,6 +189,10 @@
       { group: 'clientServer', id: 'wrapperCsSharedMemoryStats', label: 'Shared memory statistics' },
       { group: 'clientServer', id: 'wrapperCsTop10Shared', label: 'Top 10 shared memory blocks' },
       { group: 'debug', id: 'wrapperDebugSynthesis', label: 'Diagnostic summary' },
+      { group: 'debug', id: 'wrapperDebugThirdPartyRecommendation', label: 'Third-party software assessment' },
+      { group: 'debug', id: 'wrapperDebugMemoryRecommendation', label: 'Memory failure assessment' },
+      { group: 'debug', id: 'wrapperDebugAbtermRecommendation', label: 'Abnormal termination assessment' },
+      { group: 'debug', id: 'wrapperDebugAgentRecommendation', label: 'Agent crash assessment' },
       { group: 'debug', id: 'wrapperDebugActionPlan', label: 'Recommended actions' },
       { group: 'debug', id: 'wrapperDebugParameters', label: 'Platform-compatible parameters' },
       { group: 'debug', id: 'wrapperDebugCatalog', label: 'Debug catalog' },
@@ -205,6 +211,7 @@
     let globalShutdownHangProcessRows = [];
     let globalShutdownHangProcessRawText = '';
     let globalMemoryItems = [];
+    let globalDirectoryListings = [];
     let globalServerInfoItems = [];
     let globalServerStatsData = { categories: {}, totalCount: 0, rawText: '' };
     let currentSelectedStatsCategory = 'ALL';
@@ -231,8 +238,7 @@
       { category: 'Database & Indexing', param: 'DEBUG_NIF_EXPAND', value: '1', defaultValues: '1', desc: 'Traces dynamic view categorization expansion and collapse in NIF.', taskKeywords: ['nif', 'update', 'server'] },
       { category: 'Database & Indexing', param: 'DEBUG_COMPACT', value: '1', defaultValues: '1', desc: 'Displays compaction stages, space recovery metrics, and document stub purges during Compact.', taskKeywords: ['compact', 'ncompact'] },
       { category: 'Database & Indexing', param: 'Log_Archiving', value: '1', defaultValues: '0 to 10+', desc: 'Logs automatic database archiving operations and document selection criteria.', taskKeywords: ['archive', 'compact', 'amgr'] },
-      { category: 'Web & HTTP', param: 'DEBUG_HTTP', value: '1', defaultValues: '1', desc: 'Displays incoming HTTP request URIs, response codes, session cookies, and servlet execution in real time.', taskKeywords: ['http', 'nhttp'] },
-      { category: 'Web & HTTP', param: 'DEBUG_HTTPS', value: '1', defaultValues: '1', desc: 'Traces SSL/HTTPS connection establishment and encryption details.', taskKeywords: ['http', 'nhttp', 'ssl'] },
+      { category: 'Web & HTTP', param: 'HTTPEnableThreadDebug', value: '1', defaultValues: '1', desc: 'Enables HTTP thread debugging for troubleshooting Domino HTTP task behavior.', taskKeywords: ['http', 'nhttp'] },
       { category: 'Web & HTTP', param: 'DEBUG_SSL_ALL', value: '2', defaultValues: '1, 2, 3', desc: 'Captures SSL/TLS connection negotiations, certificate validation errors, key exchanges, and ciphers.', taskKeywords: ['http', 'ssl', 'tls', 'smtp', 'ldap'] },
       { category: 'Web & HTTP', param: 'DEBUG_DWA', value: '1', defaultValues: '1', desc: 'Debugs Domino Web Access / iNotes Webmail client interactions, JSON payloads, and preferences.', taskKeywords: ['http', 'dwa', 'inotes'] },
       { category: 'Web & HTTP', param: 'DEBUG_INOTES', value: '1', defaultValues: '1', desc: 'Traces iNotes web client request processing.', taskKeywords: ['http', 'inotes'] },
@@ -377,6 +383,826 @@
       return `${directory}${separator}${fileName}`;
     }
 
+    function extractThirdPartySoftwareEvidence(data, fullText = '') {
+      const evidence = [];
+      const candidates = new Map();
+      const extensionAddins = new Map();
+      const coreDominoProcesses = new Set([
+        'nserver', 'nhttp', 'nupdate', 'nupdall', 'nrouter', 'nreplica', 'namgr',
+        'ncompact', 'nfixup', 'nadminp', 'nsmtp', 'nldap', 'ncollect', 'nlogasio',
+        'nnotes', 'nlsxbe', 'nlsx', 'nxml', 'notes', 'server', 'http', 'update',
+        'updall', 'router', 'replica', 'amgr', 'compact', 'fixup', 'adminp', 'smtp',
+        'ldap', 'collect', 'kernel32', 'ntdll', 'user32', 'advapi32', 'ws2_32',
+        'rpcrt4', 'sechost', 'bcrypt', 'crypt32', 'gdi32', 'msvcrt', 'ucrtbase',
+        'svchost', 'services', 'system', 'lsass', 'wininit', 'csrss', 'explorer',
+        'conhost', 'smss', 'winlogon', 'dllhost', 'spoolsv', 'libc', 'libpthread',
+        'libstdc++', 'libgcc_s', 'libdl', 'librt', 'ld-linux', 'libsystem',
+        'libsystem_kernel', 'libsystem_pthread', 'libsystem_platform', 'libsystem_c'
+      ]);
+      const knownThirdPartyNames = /\b(?:VVPC70|nSMDreal(?:\.EXE)?|avhdrv|smdcm|ln6dbBackup|SMDext)\b/ig;
+
+      const candidateNames = line => {
+        const found = [];
+        for (const match of String(line || '').matchAll(knownThirdPartyNames)) found.push(match[0]);
+        for (const match of String(line || '').matchAll(/(?:[a-z]:[\\/]|\\\\[^\s]+\\|\/)?([a-z0-9_.-]+\.(?:exe|dll|so|dylib))\b/ig)) {
+          found.push(match[1]);
+        }
+        const normalizedNames = new Map();
+        found.forEach(name => {
+          const clean = name.split(/[\\/]/).pop();
+          const stem = clean.replace(/\.(?:exe|dll|so|dylib)$/i, '').toLowerCase();
+          if (!normalizedNames.has(stem)) normalizedNames.set(stem, clean);
+        });
+        return Array.from(normalizedNames.values()).filter(name => {
+          const stem = name.replace(/\.(?:exe|dll|so|dylib)$/i, '').toLowerCase();
+          return !coreDominoProcesses.has(stem);
+        });
+      };
+
+      const addEvidence = (source, rawLine, kind, isDirect = false) => {
+        const line = String(rawLine || '').trim();
+        if (!line) return;
+        const names = candidateNames(line);
+        names.forEach(name => {
+          const key = name.replace(/\.(?:exe|dll|so|dylib)$/i, '').toLowerCase();
+          if (!candidates.has(key)) candidates.set(key, name);
+        });
+        const key = `${source}\n${line}`;
+        if (!evidence.some(item => item.key === key)) {
+          evidence.push({ key, source, line, kind, candidates: names, direct: isDirect && names.length > 0 });
+        }
+      };
+
+      const lines = raw => String(raw || '').split(/\r?\n/);
+      const notesIni = data?.clientServerData?.notesIni?.rawText || '';
+      for (const line of lines(notesIni)) {
+        if (!/^\s*EXTMGR_ADDINS\s*=/i.test(line)) continue;
+        const value = line.slice(line.indexOf('=') + 1).trim();
+        for (const addin of value.split(/[;,]+/).map(entry => entry.trim()).filter(Boolean)) {
+          const name = addin.replace(/^["']|["']$/g, '').split(/[\\/]/).pop();
+          const stem = name.replace(/\.(?:exe|dll|so|dylib)$/i, '').toLowerCase();
+          if (!name || coreDominoProcesses.has(stem)) continue;
+          extensionAddins.set(stem, name);
+          if (!candidates.has(stem)) candidates.set(stem, name);
+        }
+        addEvidence('notes.ini — EXTMGR_ADDINS', line, 'Extension Manager registration');
+      }
+
+      const mmOsText = data?.mmOsData?.rawSection || '';
+      for (const line of lines(mmOsText)) {
+        if (/PANIC:\s*Process\b.*has\s+terminated\s+abnormally/i.test(line)) {
+          addEvidence('NSD MM/OS', line, 'Abnormal process termination', true);
+        }
+      }
+
+      const fatalHeader = data?.fatalThreadHeader || '';
+      for (const line of lines(fatalHeader)) {
+        if (/FATAL\s+THREAD|Panic/i.test(line) && candidateNames(line).length) {
+          addEvidence('NSD fatal thread banner', line, 'Fatal thread process', true);
+        }
+      }
+      for (const line of lines(data?.stackFramesDump || '')) {
+        if (candidateNames(line).length) {
+          addEvidence('NSD fatal thread stack', line, 'Third-party module in fatal stack');
+        }
+      }
+
+      const consoleText = data?.clientServerData?.lastLog || '';
+      const consoleLines = lines(consoleText).filter(line => line.trim());
+      for (const line of consoleLines) {
+        if (candidateNames(line).length && /\b(?:panic|fatal|crash|abnormal|terminated|exception|failed|failure)\b/i.test(line)) {
+          const namesAbnormalTermination = /(?:PANIC:\s*Process|has\s+terminated\s+abnormally)/i.test(line);
+          addEvidence('NSD console log', line, 'Console failure message', namesAbnormalTermination);
+        }
+      }
+      const lastConsoleLine = consoleLines[consoleLines.length - 1];
+      if (lastConsoleLine && candidateNames(lastConsoleLine).length) {
+        addEvidence('NSD console log', lastConsoleLine, 'Last captured console message before the NSD');
+      }
+
+      const semaphoreLinePattern = /^[^\r\n]*\b(?:semdebug|semaphore|timed?\s*out|deadlock|lock contention)\b[^\r\n]*/gim;
+      for (const match of String(fullText || '').matchAll(semaphoreLinePattern)) {
+        if (candidateNames(match[0]).length) {
+          addEvidence('NSD semaphore/SEMDEBUG evidence', match[0], 'Third-party semaphore or lock evidence');
+        }
+      }
+
+      const systemInfo = data?.platformData?.systemInfo;
+      const systemInfoText = [
+        data?.clientServerData?.systemInfo || '',
+        typeof systemInfo === 'string' ? systemInfo : systemInfo?.raw || '',
+        ...(Array.isArray(systemInfo?.ptfGroups) ? systemInfo.ptfGroups : [])
+      ].filter(Boolean).join('\n');
+      const systemDetails = [];
+      for (const line of lines(systemInfoText)) {
+        if (/\b(?:operating\s+system|OS\s+version|version|release|build|PTF|patch|hotfix|fix\s*pack)\b/i.test(line.trim())) {
+          systemDetails.push(line.trim());
+          if (systemDetails.length >= 8) break;
+        }
+      }
+
+      const directEvidence = evidence.some(item => item.direct);
+      const correlatedFatalAddin = Array.from(extensionAddins.keys()).some(addin =>
+        evidence.some(item => item.source === 'NSD fatal thread stack' &&
+          item.candidates.some(name => name.replace(/\.(?:exe|dll|so|dylib)$/i, '').toLowerCase() === addin))
+      );
+      return {
+        candidates: Array.from(candidates.values()),
+        extensionAddins: Array.from(extensionAddins.values()),
+        evidence: evidence.map(({ source, line, kind, candidates: names, direct }) => ({
+          source, line, kind, candidates: names, direct
+        })),
+        directEvidence: directEvidence || correlatedFatalAddin,
+        platform: data?.metadata?.platform || 'Unknown',
+        dominoVersion: data?.metadata?.dominoVersion || 'Unknown',
+        serverName: data?.metadata?.serverName || 'Unknown',
+        incidentType: data?.conditionType || 'Unknown',
+        process: data?.faultProcess || 'Unknown',
+        processId: data?.processPid || 'Unknown',
+        threadId: data?.threadId || 'Unknown',
+        systemDetails
+      };
+    }
+
+    function formatThirdPartySoftwareRecommendation(report) {
+      const lines = [
+        '1. ISSUE SUMMARY & ROOT CAUSE ASSESSMENT',
+        report.directEvidence && report.candidates.length ?
+          `NSD evidence directly associates ${report.candidates.join(', ')} with the fatal-thread or abnormal-termination evidence. This strongly implicates third-party software in the incident, but does not by itself prove a vendor defect; validate by controlled isolation and vendor review.` :
+          report.candidates.length ?
+            `Third-party component(s) detected: ${report.candidates.join(', ')}. The captured evidence does not establish that they triggered the Domino crash; treat them as leads, not a confirmed root cause.` :
+            'No third-party process or module was directly identified in the captured evidence. Do not attribute this crash to external software without additional supporting evidence.',
+        '',
+        '2. EVIDENCE BREAKDOWN'
+      ];
+      if (report.evidence.length) {
+        report.evidence.forEach(item => {
+          lines.push(`- ${item.source} (${item.kind}${item.candidates.length ? `; candidate: ${item.candidates.join(', ')}` : ''}):`);
+          lines.push(`  > ${item.line}`);
+        });
+      } else {
+        lines.push('- No matching third-party binary, Extension Manager registration, fatal-thread, abnormal-termination, or semaphore evidence was found in the parsed NSD sections.');
+      }
+      lines.push(
+        report.extensionAddins.length ?
+          `- Extension Manager status: ${report.extensionAddins.join(', ')} is registered through EXTMGR_ADDINS in the captured notes.ini. Registration alone does not prove causation.` :
+          '- Extension Manager status: no EXTMGR_ADDINS registration was identified in the captured notes.ini. This does not rule out an external service or injected hook.',
+        report.candidates.length && !report.extensionAddins.length ?
+          '- External process/module status: a candidate appears in NSD crash or console evidence, but the NSD alone may not establish whether it was loaded as a hook, run as a service, or injected by another product; confirm with the process owner and vendor.' :
+          '- External service/hook status: no separate service registration was confirmed by this NSD analysis.',
+        `- Incident context: ${report.incidentType}; process ${report.process} (PID ${report.processId}, TID ${report.threadId}); ${report.platform}; Domino ${report.dominoVersion}.`,
+        report.systemDetails.length ?
+          `- Captured OS/build/patch context:\n${report.systemDetails.map(line => `  > ${line}`).join('\n')}` :
+          '- OS patch/build details were not extracted into this summary; review the NSD Sysinfo/System Information section before vendor escalation.',
+        '',
+        '3. IMMEDIATE ISOLATION STEPS (CUSTOMER ACTIONS)',
+        report.extensionAddins.length ?
+          `- In an approved maintenance window, back up notes.ini and temporarily bypass only the suspect add-in entry (${report.extensionAddins.join(', ')}). If EXTMGR_ADDINS contains other required add-ins, remove only the suspect token; otherwise comment out the specific setting (for example, ;EXTMGR_ADDINS=SMDext). Restart Domino and record the exact change and time.` :
+          '- If evidence identifies an external service, hook, antivirus, backup, or monitoring component, coordinate a controlled pause or isolation test with the system/security owner and the software vendor; do not disable protection or services without approval.',
+        '- If a security product is implicated, ask the security and product vendors to review narrowly scoped exclusions for the Domino executable (for example, nserver.exe) and Domino data directory (for example, Notes\\Data). Do not apply broad exclusions or weaken endpoint protection without written security approval.',
+        '- Compare stability under representative workload with the suspected component isolated, preferably in a test environment or approved maintenance window. Re-enable it promptly if the test is inconclusive, and document results.',
+        '',
+        '4. VENDOR ESCALATION GUIDANCE',
+        '- Open a case with the third-party software vendor and provide the complete NSD (for example, nsd_<platform>_<host>_<date>.log), the exact fatal thread and stack, and the faulting memory offset/address if present in the NSD.',
+        `- Include the third-party product name/build, Domino version (${report.dominoVersion}), operating system/platform (${report.platform}), OS patch level, incident timestamp, and a concise reproduction/impact description.`,
+        '- Ask the vendor to confirm compatibility with the installed Domino and operating-system versions and whether a hotfix, update, or known-issue workaround is available.',
+        '',
+        '5. ADDITIONAL DATA COLLECTION IF UNRESOLVED',
+        '- If the crash recurs and the component cannot be isolated, collect a monitored capture using `nsd -monitor` from the Domino executable directory as appropriate for the platform and support guidance.',
+        '- Capture the console log and relevant semaphore/SEMDEBUG data leading up to the incident, plus operating-system event/crash records and system configuration/patch details.',
+        '- Review Troubleshooting Notes/Domino abnormal terminations on W32: https://support.hcltechsw.com/csm?id=kb_article&sysparm_article=KB0026338',
+        '',
+        '6. REFERENCES FOR SUPPORT & SOFTWARE ENGINEERS',
+        '- Collecting data for Lotus Domino server crash: https://support.hcltechsw.com/csm?id=kb_article&sysparm_article=KB0028295',
+        '- Troubleshooting Notes/Domino abnormal terminations on W32: https://support.hcltechsw.com/csm?id=kb_article&sysparm_article=KB0026338'
+      );
+      return lines.join('\n');
+    }
+
+    function extractMemoryIssueEvidence(data, fullText = '') {
+      const sourceText = String(fullText || '');
+      const sourceLines = sourceText.split(/\r?\n/);
+      const memorySignalPattern = /\b(?:insufficient memory|out of memory|out of private (?:handles|memory)|private handles|private memory|exceeded maximum limit of shared memory|maximum number of memory segments|pool is full|cannot allocate|allocation failure|memory exhaustion)\b/i;
+      const corruptionPattern = /\b(?:invalid DFREE size|HandleBadFreeChain|invalid pool free chain|bad free chain|memory overwrite|memory corruption|access protected 107|checkmarkers panic|debug_checkmarkers)\b|(?:inconsistent|shifting).{0,30}\b(?:crash )?stack\b/i;
+      const memorySignals = sourceLines.filter(line => memorySignalPattern.test(line)).slice(0, 12);
+      for (const warning of data?.platformData?.memoryWarnings || []) {
+        if (!memorySignals.includes(warning)) memorySignals.push(warning);
+      }
+      const corruptionSignals = sourceLines.filter(line => corruptionPattern.test(line)).slice(0, 12);
+      const progressiveSignals = sourceLines.filter(line =>
+        /\bIncremental Only\b|(?:memory|allocation|block).{0,40}\b(?:monotonic|progressive|incremental growth)\b/i.test(line)
+      ).slice(0, 12);
+      const poolRows = sourceLines.map(line => {
+        const row = parseMemoryPoolLine(line.trim());
+        return row ? { ...row, line: line.trim() } : null;
+      }).filter(Boolean).filter(row =>
+        /Static-DPOOL|Process Heap|^POOL\b|^Overall\b/i.test(row.type)
+      );
+      const memorySections = data?.platformData?.memorySections || [];
+      for (const section of memorySections) {
+        for (const line of String(section.content || '').split(/\r?\n/)) {
+          if (!/\b(?:SIZE|ALLOC|%used|%free|Static-DPOOL|Process Heap)\b/i.test(line)) continue;
+          const row = parseMemoryPoolLine(line.trim());
+          if (row && !poolRows.some(existing => existing.line === line.trim())) {
+            poolRows.push({ ...row, line: line.trim() });
+          }
+        }
+      }
+
+      const memoryBlocks = [];
+      const addBlock = block => {
+        const type = String(block?.typename || block?.type || '').trim();
+        const totalSize = Number(String(block?.totalSize ?? block?.totalBytes ?? '').replace(/,/g, ''));
+        const count = Number(String(block?.count ?? block?.allocations ?? '').replace(/,/g, ''));
+        if (!type || !Number.isFinite(totalSize) || !Number.isFinite(count)) return;
+        if (/\b(?:BLK_UBMBUFFER|BLK_LOCAL)\b|\b0x82cd\b/i.test(type)) return;
+        if (totalSize <= 100 * 1024 * 1024 && count <= 1000) return;
+        const line = String(block.line || `${type}: ${totalSize} bytes, ${count} allocations`).trim();
+        if (!memoryBlocks.some(existing => existing.type.toLowerCase() === type.toLowerCase() && existing.line === line)) {
+          memoryBlocks.push({ type, totalSize, count, line });
+        }
+      };
+      for (const block of data?.platformData?.memoryBlocks || []) addBlock(block);
+      for (const section of data?.top10Sections || []) {
+        for (const block of section.rows || []) addBlock(block);
+      }
+      let blockCountFirst = false;
+      for (const line of String(data?.top10Raw || '').split(/\r?\n/)) {
+        if (/\bType\b/i.test(line) && /\bCount\b/i.test(line) && /\b(?:Total\s*)?Size\b/i.test(line)) {
+          blockCountFirst = line.search(/\bCount\b/i) < line.search(/\b(?:Total\s*)?Size\b/i);
+          continue;
+        }
+        const match = line.match(/^\s*(?:\[?0x[0-9a-f]+\]?|[0-9a-f]{3,6}h?)\s+([\d,]+)\s+([\d,]+)\s+.*?\b(BLK_[A-Z0-9_]+)\b/i);
+        if (match) {
+          const first = Number(match[1].replace(/,/g, ''));
+          const second = Number(match[2].replace(/,/g, ''));
+          addBlock({
+            type: match[3],
+            totalSize: blockCountFirst ? second : first,
+            count: blockCountFirst ? first : second,
+            line
+          });
+        }
+      }
+
+      const largeWorkingSets = [];
+      const memoryFootprintEvidence = [];
+      const footprintComponents = {};
+      const bytesFor = (value, unit) => {
+        const amount = Number(String(value).replace(/,/g, ''));
+        const normalized = String(unit).toLowerCase();
+        const multiplier = /^(?:gib|gb)$/.test(normalized) ? 1024 ** 3 :
+          /^(?:mb)$/.test(normalized) ? 1024 ** 2 :
+            /^(?:kb|kib)$/.test(normalized) ? 1024 :
+              /^(?:bytes?)$/.test(normalized) ? 1 : 0;
+        return amount * multiplier;
+      };
+      for (const line of sourceLines) {
+        if (!/\b(?:working\s*set(?:\s*size)?|peak\s*working\s*set(?:\s*size)?|VmRSS|VmPeak|RSS)\b/i.test(line)) continue;
+        const value = line.match(/([\d,.]+)\s*(bytes?|kB|KB|MB|GB|GiB|KiB)\b/i);
+        if (!value) continue;
+        if (bytesFor(value[1], value[2]) > 1024 ** 3) largeWorkingSets.push(line.trim());
+      }
+      for (const line of sourceLines) {
+        const value = line.match(/\b(Shared Memory(?: Size)?|Directly Allocated(?: Memory)?|Process Heap(?: Memory)?|Total Memory Footprint)\s*[:=]\s*([\d,.]+)\s*(bytes?|kB|KB|MB|GB|GiB|KiB)\b/i);
+        if (!value) continue;
+        const label = value[1].toLowerCase();
+        const component = /shared memory/.test(label) ? 'shared' :
+          /directly allocated/.test(label) ? 'direct' :
+            /process heap/.test(label) ? 'heap' : 'total';
+        const bytes = bytesFor(value[2], value[3]);
+        footprintComponents[component] = bytes;
+        memoryFootprintEvidence.push(line.trim());
+      }
+      const aggregateFootprintBytes = footprintComponents.total ||
+        (footprintComponents.shared && footprintComponents.direct && footprintComponents.heap ?
+          footprintComponents.shared + footprintComponents.direct + footprintComponents.heap : 0);
+
+      const poolNearLimit = poolRows.some(row =>
+        /Static-DPOOL/i.test(row.type) && Number(String(row.size).replace(/,/g, '')) >= 1.7 * 1024 ** 3
+      );
+      const lowDpoolUse = poolRows.some(row =>
+        /Static-DPOOL/i.test(row.type) && Number.parseFloat(row.usedPct) <= 60
+      );
+      const hasMemoryPressure = memorySignals.length > 0 || poolNearLimit || lowDpoolUse ||
+        memoryBlocks.length > 0 || largeWorkingSets.length > 0 || aggregateFootprintBytes >= 1.7 * 1024 ** 3;
+      const category = corruptionSignals.length ? 'C' :
+        progressiveSignals.length ? 'B' :
+          hasMemoryPressure ? 'A' : '';
+      return {
+        relevant: Boolean(category),
+        category,
+        memorySignals,
+        corruptionSignals,
+        progressiveSignals,
+        poolRows,
+        memoryBlocks,
+        largeWorkingSets,
+        memoryFootprintEvidence,
+        aggregateFootprintBytes,
+        lowDpoolUse,
+        poolNearLimit
+      };
+    }
+
+    function formatMemoryIssueRecommendation(report) {
+      if (!report?.relevant) return '';
+      const categoryNames = {
+        A: 'Shared / Process Memory Exhaustion / Fragmentation',
+        B: 'Memory Leak (Progressive Degradation)',
+        C: 'Memory Overwrite / Corruption'
+      };
+      const formatQuoted = lines => lines.length ? lines.map(line => `  > ${line}`).join('\n') : '  - No matching evidence extracted.';
+      const lines = [
+        '1. ISSUE ASSESSMENT & SUSPECTED MEMORY FAILURE TYPE',
+        `Primary category: ${report.category}. ${categoryNames[report.category]}. This is a diagnostic assessment, not proof of root cause; confirm against the original NSD and workload history.`,
+        report.category === 'B' && !report.progressiveSignals.length ?
+          'A single NSD cannot establish a progressive leak. Compare timestamped memory dumps before attributing growth to a leak.' : '',
+        report.category === 'A' && report.lowDpoolUse ?
+          'Static-DPOOL utilization near or below 60% can indicate fragmentation under the supplied assessment criteria; verify available contiguous capacity and allocation behavior before changing limits.' : '',
+        '',
+        '2. EVIDENCE BREAKDOWN FROM DIAGNOSTICS',
+        'Memory stats (SIZE, ALLOC, and utilization):'
+      ].filter(line => line !== '');
+      lines.push(...report.poolRows.length ?
+        report.poolRows.map(row => `- ${row.type}: SIZE=${row.size}, ALLOC=${row.alloc}, %used=${row.usedPct}; source: ${row.line}`) :
+        ['- No parseable Static-DPOOL or Process Heap SIZE/ALLOC row was found.']);
+      lines.push('Memory pressure / corruption indicators:', formatQuoted(report.memorySignals.concat(report.corruptionSignals)));
+      lines.push(
+        'Top block culprits (threshold: >100 MB or >1,000 allocations; BLK_UBMBUFFER and BLK_LOCAL excluded):',
+        ...(report.memoryBlocks.length ?
+          report.memoryBlocks.map(block => `- ${block.type}: ${block.totalSize.toLocaleString()} bytes, ${block.count.toLocaleString()} allocations; source: ${block.line}`) :
+          ['- No qualifying non-exempt block was extracted.']),
+        'OS process footprint (>1 GB working set / peak working set):',
+        ...(report.largeWorkingSets.length ? report.largeWorkingSets.map(line => `- ${line}`) :
+          ['- No process working-set value over 1 GB was identified in the captured NSD.']),
+        'Shared + directly allocated + process heap footprint (investigate totals approaching / exceeding 2 GB):',
+        ...(report.memoryFootprintEvidence.length ? report.memoryFootprintEvidence.map(line => `- ${line}`) :
+          ['- No explicit aggregate memory-footprint metrics were identified.']),
+        ...(report.aggregateFootprintBytes ? [
+          `- Parsed aggregate: ${(report.aggregateFootprintBytes / (1024 ** 3)).toFixed(2)} GiB.`
+        ] : [])
+      );
+      if (report.progressiveSignals.length) {
+        lines.push('Possible longitudinal leak indicators:', ...report.progressiveSignals.map(line => `- ${line}`));
+      }
+      lines.push(
+        '',
+        '3. IMMEDIATE WORKAROUNDS & MITIGATION',
+        '- For HTTP Out Of Private Memory, review with the Domino administrator and, if appropriate for the deployed version/workload, add the following to notes.ini and restart HTTP during an approved maintenance window:',
+        '  INotesUseNotesMemory=0',
+        '  HTTPUseNotesMemory=0',
+        '- For pool sizing or block contention, search the exact block Typename in the HCL SPR/defect database; evaluate workload distribution (including home-server load) and verify whether a supported pool limit applies. Do not increase limits without confirming OS memory headroom.',
+        '- If corruption is suspected, preserve the original NSD and avoid treating pool-size changes as a fix until the overwrite source is isolated.',
+        '',
+        '4. NEXT-STEP DATA COLLECTION & DEBUGGING ACTION PLAN',
+        'If a memory leak is suspected (periodic / gradual failure):',
+        '- Configure a Domino Directory Program document: Program name `Server`; command line `-c "show memory dump"`; repeat every hour from startup until reproduction. Preserve files from IBM_TECHNICAL_SUPPORT (for example, memory_ServerName_YYYY_MM_DD@hh_mm_ss.dmp).',
+        '- Analyze the collected dumps with LAZA: save them together, use “Annotate all memory dumps,” then “Analyze all annotated dumps”; inspect By Package and Block Type for “Incremental Only” growth and blocks exceeding 1.5 GB.',
+        '- For targeted leak trapping (requires a clean, normal Domino shutdown; do not use nsd -kill), add the following to notes.ini, substituting the actual block type; if the block is 0x824b, specify 024b:',
+        '  DEBUG_SHOWLEAKS=1',
+        '  Debug_Trapleaks=<BlockType>',
+        '  Debug_Trapleaks_ShowStack=1',
+        '  DEBUG_DUMP_FULL_HANDLE_TABLE=1',
+        '- For LotusScript leaks, consider `DEBUG_LS_BLKALLOC=2` to route LotusScript allocations through the Domino memory manager for tracking.',
+        'If memory overwrite / corruption is suspected:',
+        '- Add `Debug_checkmarkers=1` to notes.ini only with appropriate HCL/admin guidance. It can cause an immediate panic at detection time and help capture the offending stack before further corruption; special HCL Development debug binaries may be required for BBlock overwrite investigations.',
+        '',
+        '5. REFERENCE LINKS FOR ENGINEERS (SWE QUICK LINKS)',
+        '- LotusScript Memory Leak Troubleshooting: https://support.hcltechsw.com/kb_view.do?sysparm_article=KB0024398',
+        '- Collecting data for Lotus Domino server crash: https://support.hcltechsw.com/csm?id=kb_article&sysparm_article=KB0028295',
+        '- Troubleshooting Notes/Domino abnormal terminations on W32: https://support.hcltechsw.com/csm?id=kb_article&sysparm_article=KB0026338'
+      );
+      return lines.join('\n');
+    }
+
+    function extractAbtermEvidence(data, fullText = '') {
+      const text = String(fullText || '');
+      const mmOsText = String(data?.mmOsData?.rawSection || '');
+      const mmOsLines = mmOsText.split(/\r?\n/);
+      const terminationLines = mmOsLines.filter(line =>
+        /PANIC:\s*Process\b.*has\s+terminated\s+abnormally/i.test(line)
+      );
+      const fallbackTerminationLines = terminationLines.length ? terminationLines :
+        text.split(/\r?\n/).filter(line =>
+          /PANIC:\s*Process\b.*has\s+terminated\s+abnormally/i.test(line)
+        ).slice(0, 5);
+      const processMonitorPattern = /\b(?:ProcessMonitorTask|CheckTheProcesses|OSFaultCleanupExt)\b|\bnnotes\.Panic\b/i;
+      const stackSource = [
+        String(data?.fatalThreadHeader || ''),
+        String(data?.stackFramesDump || '')
+      ].filter(Boolean).join('\n');
+      const selectedStackLines = stackSource.split(/\r?\n/);
+      const selectedMonitorLines = selectedStackLines.filter(line => processMonitorPattern.test(line));
+      const processMonitorLines = (selectedMonitorLines.length ? selectedMonitorLines :
+        text.split(/\r?\n/).filter(line => processMonitorPattern.test(line))).slice(0, 20);
+      const terminationRecords = fallbackTerminationLines.map(line => {
+        const match = line.match(/PANIC:\s*Process\s+(.+?)\s*\(\s*([^/)\s]+)\s*\/\s*([^)]+)\s*\)\s*has\s+terminated\s+abnormally/i);
+        const fallback = line.match(/PANIC:\s*Process\s+(.+?)\s+has\s+terminated\s+abnormally/i);
+        const rawPath = (match?.[1] || fallback?.[1] || '').trim().replace(/^["']|["']$/g, '');
+        const process = rawPath.split(/[\\/]/).pop() || data?.faultProcess || '';
+        return {
+          line: line.trim(),
+          path: rawPath,
+          process,
+          pid: match?.[2] || data?.processPid || '',
+          hexPid: match?.[3] || '',
+          coreDominoTask: /^(?:nserver|nhttp|nupdate|nupdall|nrouter|nreplica|namgr|ncompact|nfixup|nadminp|nsmtp|nldap|ncollect|nlogasio)(?:\.exe)?$/i.test(process)
+        };
+      });
+      const consoleText = String(data?.clientServerData?.lastLog || '');
+      const affectedProcessName = String(data?.faultProcess || '').toLowerCase();
+      const consoleEvidence = consoleText.split(/\r?\n/).filter(line =>
+        /\b(?:c\+\+\s+runtime\s+exception|runtime exception|unhandled exception|abnormal(?:ly)? terminated|terminated abnormally|process.{0,30}(?:exit|disappear|terminated|crash)|crash dialog|debug|trace)\b/i.test(line) ||
+        (affectedProcessName && line.toLowerCase().includes(affectedProcessName))
+      ).slice(-12);
+      const iniText = String(data?.clientServerData?.notesIni?.rawText || '');
+      const taskRegistrationLines = iniText.split(/\r?\n/).filter(line =>
+        /^\s*(?:EXTMGR_ADDINS|ServerTasks)\s*=/i.test(line)
+      );
+      const corruptionLines = text.split(/\r?\n/).filter(line =>
+        /\b(?:stack overflow|stack overwrite|memory overwrite|memory corruption|access protected 107|HandleBadFreeChain|Invalid DFREE size|Invalid pool free chain|checkmarkers panic)\b|(?:stack.{0,30}(?:overwrite|corrupt)|(?:overwrite|corrupt).{0,30}stack)/i.test(line)
+      ).slice(0, 12);
+      const relevant = data?.conditionType === 'ABTERM' ||
+        terminationRecords.length > 0 ||
+        (processMonitorLines.some(line => /\b(?:ProcessMonitorTask|CheckTheProcesses)\b/i.test(line)) &&
+          /has\s+terminated\s+abnormally|\bchild_died\b/i.test(text));
+      if (!relevant) return { relevant: false };
+
+      const affected = terminationRecords[0] || {
+        line: '',
+        path: '',
+        process: data?.faultProcess || '',
+        pid: data?.processPid || '',
+        hexPid: '',
+        coreDominoTask: /^(?:nserver|nhttp|nupdate|nupdall|nrouter|nreplica|namgr|ncompact|nfixup|nadminp|nsmtp|nldap|ncollect|nlogasio)(?:\.exe)?$/i.test(data?.faultProcess || '')
+      };
+      const hasRuntimeException = consoleEvidence.some(line =>
+        /\b(?:c\+\+\s+runtime\s+exception|runtime exception|unhandled exception|crash dialog)\b/i.test(line)
+      );
+      const classification = hasRuntimeException ? 'Unhandled runtime exception or silent abort' :
+        corruptionLines.length ? 'Severe stack overwrite or memory corruption' :
+          !affected.coreDominoTask && affected.process ? 'Third-party add-in or standalone child task termination' :
+            'Child process terminated abruptly; cause not determined from captured evidence';
+      const environmentLines = text.split(/\r?\n/).filter(line =>
+        /\b(?:Domino\s+(?:Version|Build|Release)|Notes\s+Version|Fix\s*Pack|Hot\s*Fix|Hotfix|FP\d|HF\d|transaction\s+logging|cluster(?:ing)?\s+(?:enabled|disabled|status))\b/i.test(line)
+      ).slice(0, 12);
+      return {
+        relevant: true,
+        affected,
+        terminationRecords,
+        processMonitorLines,
+        consoleEvidence,
+        taskRegistrationLines,
+        corruptionLines,
+        environmentLines,
+        classification,
+        platform: data?.metadata?.platform || 'Unknown',
+        dominoVersion: data?.metadata?.dominoVersion || 'Not extracted',
+        incidentType: data?.conditionType || 'Unknown'
+      };
+    }
+
+    function formatAbtermRecommendation(report) {
+      if (!report?.relevant) return '';
+      const affected = report.affected || {};
+      const processLabel = affected.process || 'unidentified child process';
+      const lines = [
+        '1. ISSUE ASSESSMENT & ABNORMAL TERMINATION CLASSIFICATION',
+        'This finding is consistent with Domino detecting that a monitored child process ended abnormally before completing the normal Notes API termination and cleanup sequence; it is not evidence that the main server thread itself crashed. When ProcessMonitorTask / CheckTheProcesses observes the missing task during its periodic process check (approximately once per minute), Domino can initiate Panic / Fault Recovery. The specific reason the child process exited must still be established.',
+        `Probable classification: ${report.classification}.`,
+        !affected.coreDominoTask && affected.process ?
+          `The identified process (${processLabel}) is not one of the recognized core Domino task executables; confirm whether it is a third-party add-in, standalone task, or locally customized component before disabling it.` :
+          affected.coreDominoTask ?
+            `The identified process (${processLabel}) is a core Domino task. Correlate its failing operation, workload, memory pressure, and external requests; the process name alone does not identify the defect.` :
+            'The terminated child process could not be reliably identified; do not assume a third-party cause without a matching process path or other evidence.',
+        report.consoleEvidence.some(line => /\b(?:c\+\+\s+runtime\s+exception|runtime exception|unhandled exception|crash dialog)\b/i.test(line)) ?
+          'A runtime-exception or crash-dialog indicator appears in the captured console evidence; preserve the full console log and any operating-system dialog/crash record.' :
+          'No explicit C++ runtime exception or crash-dialog line was extracted from the available console excerpt. Missing termination messages alone do not prove a silent exit.',
+        '',
+        '2. EVIDENCE BREAKDOWN FROM DIAGNOSTICS',
+        'MM/OS abnormal termination record (quoted exactly):',
+        ...(report.terminationRecords.length ?
+          report.terminationRecords.map(record => `> ${record.line}`) :
+          ['- No matching PANIC: Process ... has terminated abnormally record was extracted from the MM/OS section.']),
+        `- Affected process: ${processLabel}; path: ${affected.path || 'not captured'}; PID: ${affected.pid || 'not captured'}; hexadecimal PID: ${affected.hexPid || 'not captured'}.`,
+        'Fatal-thread Process Monitor call-stack evidence:',
+        ...(report.processMonitorLines.length ?
+          report.processMonitorLines.map(line => `> ${line.trim()}`) :
+          ['- ProcessMonitorTask / CheckTheProcesses frames were not captured in the selected fatal-thread stack. Review the complete NSD fatal thread and verify the process-monitor chain.']),
+        'Console / task configuration evidence:',
+        ...(report.consoleEvidence.length ?
+          report.consoleEvidence.map(line => `> ${line.trim()}`) :
+          ['- No explicit runtime-exception, crash-dialog, or abrupt-disappearance message was found in the captured console excerpt. This absence is not proof that no such event occurred.']),
+        ...(report.taskRegistrationLines.length ?
+          report.taskRegistrationLines.map(line => `- notes.ini task/add-in configuration: ${line.trim()}`) :
+          ['- No EXTMGR_ADDINS or ServerTasks entry was extracted from the captured notes.ini.']),
+        ...(report.corruptionLines.length ?
+          report.corruptionLines.map(line => `- Possible corruption indicator: ${line.trim()}`) : []),
+        `- Environment: ${report.platform}; Domino ${report.dominoVersion}.`,
+        ...(report.environmentLines.length ? report.environmentLines.map(line => `> ${line.trim()}`) : []),
+        '',
+        '3. IMMEDIATE WORKAROUNDS & MITIGATION',
+        !affected.coreDominoTask && affected.process ?
+          '- If the executable is confirmed to belong to a third-party add-in or standalone task, arrange a controlled maintenance window and temporarily disable/unhook only that component (for example, its specific EXTMGR_ADDINS or ServerTasks entry in notes.ini). Back up the current configuration first; verify dependencies and confirm server stability before returning to production.' :
+          '- If the executable is a core Domino task (for example, HTTP), correlate the termination time with the specific operation, recent configuration changes, heavy memory pressure, and external requests. Use service/HTTP logs and OS event or core-dump records to isolate the trigger.',
+        '- Check whether the task was ended by an administrator, operating-system resource manager/OOM killer, service manager, security/monitoring software, or a runtime exception. Avoid repeatedly restarting a task or changing production settings until the exit cause and impact are understood.',
+        '',
+        '4. DIAGNOSTIC CAPTURE & ACTION PLAN (NEXT STEPS)',
+        'Option A: Live Process Tracking via nsd -monitor (Windows dedicated reproduction)',
+        'Run only from an elevated Windows Administrator Command Prompt with Domino started as a regular application, not as a Windows Service. Monitoring can affect performance; use a controlled reproduction window.',
+        '1. Open Command Prompt as Administrator and change to the Domino program/data directory.',
+        '2. Start monitor mode: `C:\\Lotus\\Domino\\nsd -monitor` and leave the prompt open at `nsd>`.',
+        '3. Start Domino manually with `nserver.exe`.',
+        '4. When the abnormal termination occurs, preserve the live child-process crash stack printed by the monitor.',
+        '5. At the `nsd>` prompt, enter `detach` and then `quit` to save and exit the monitor session.',
+        'Option B: Advanced diagnostic parameters (production / non-Windows / unclear reproduction)',
+        'Coordinate with HCL Support and the Domino administrator before enabling these settings. Validate platform/release support, change-control approval, performance and disk impact; capture the original notes.ini and remove temporary diagnostics after collection.',
+        '  Debug_CheckMarkers=1',
+        '  DEBUGSIGCHILD=1',
+        '  DEBUG_INITTERM=1',
+        'If a specific task such as HTTP is implicated, evaluate these targeted settings for a limited, approved diagnostic window:',
+        '  HTTPEnableThreadDebug=1',
+        '  HTTPDebugLogOnlyLastRequest=1',
+        '',
+        '5. MUST GATHER CHECKLIST',
+        'Collect the complete incident data from the Domino data directory under `IBM_TECHNICAL_SUPPORT` and provide it through the approved support channel:',
+        '- Complete NSD log output (not only the fatal-thread excerpt).',
+        '- `console.log` covering the incident and the preceding period.',
+        '- `semdebug.txt`, if generated.',
+        '- Operating-system core file / crash dump and application/system event records, if generated.',
+        `- Environment details: OS release/kernel${/\bAIX\b/i.test(report.platform) ? ' and AIX `oslevel`' : ''}; Domino release, Fix Pack/hotfix; cluster and transaction-logging status; installed third-party add-ins, standalone tasks, antivirus/backup/monitoring components.`,
+        '',
+        '6. REFERENCE LINKS FOR ENGINEERS (SWE QUICK LINKS)',
+        '- Troubleshooting Notes/Domino abnormal terminations on W32: https://support.hcltechsw.com/csm?id=kb_article&sysparm_article=KB0026338',
+        '- HCL-DS L3 Notes/Domino Initial Escalation Template: https://support.hcltechsw.com/csm?id=kb_article&sysparm_article=KB0037865',
+        '- Collecting data for Lotus Domino server crash: https://support.hcltechsw.com/csm?id=kb_article&sysparm_article=KB0028295'
+      ];
+      return lines.join('\n');
+    }
+
+    function extractAgentCrashEvidence(data, fullText = '') {
+      const text = String(fullText || '');
+      const fatalHeader = String(data?.fatalThreadHeader || '');
+      const stackText = String(data?.stackFramesDump || '');
+      const virtualThreadText = [
+        String(data?.matchedVirtualThreadHeader || ''),
+        String(data?.matchedPThreadLine || ''),
+        String(data?.virtualThreadsRaw || ''),
+        ...(Array.isArray(data?.virtualThreads) ? data.virtualThreads.map(item => item.raw || '') : [])
+      ].filter(Boolean).join('\n');
+      const agentRuntimePattern = /\b(?:CAssistant::Run|CRawActionLotusScript::Run|LSIThread::|LSsThread::|ANNote::|NSFNoteUpdate\w*|NoteUpdateImpl|OSLockObject|LockHandleExt|namgrdll\.(?:RunTask|ProcessRunMessage|ExecutiveMain))\b/i;
+      const stackLines = stackText.split(/\r?\n/);
+      const agentRuntimeLines = stackLines.filter(line => agentRuntimePattern.test(line)).slice(0, 30);
+      const agentManagerFatal = /\bnAMgr\b/i.test(fatalHeader) ||
+        /\bnAMgr\b/i.test(stackText) ||
+        /\bnAMgr\b/i.test(virtualThreadText);
+
+      const virtualBlocks = [];
+      let activeBlock = null;
+      const virtualLines = text.split(/\r?\n/);
+      for (const line of virtualLines) {
+        const header = line.match(/^\s*\*{1,3}\s*(?:Virtual\s+Thread|VThread|Vthread)\s*\[\s*([^\]]+)\]/i);
+        if (header) {
+          if (activeBlock) virtualBlocks.push(activeBlock);
+          const parts = header[1].split(':').map(part => part.trim());
+          activeBlock = {
+            header: line.trim(),
+            process: parts[0] || '',
+            pid: parts[1] || '',
+            vThreadId: parts[2] || '',
+            mappedLine: '',
+            nativeThreadId: '',
+            lines: [line.trim()]
+          };
+          continue;
+        }
+        if (!activeBlock) continue;
+        if (/^<@@|^###|^\s*\*{2,}/.test(line)) {
+          virtualBlocks.push(activeBlock);
+          activeBlock = null;
+          continue;
+        }
+        if (!line.trim()) continue;
+        if (!/^\s*\.{1,4}/.test(line)) {
+          virtualBlocks.push(activeBlock);
+          activeBlock = null;
+          continue;
+        }
+        activeBlock.lines.push(line.trim());
+        const mapped = line.match(/Mapped\s+To:\s*(?:Native\s+thread|PThread)?\s*\[\s*([^\]]+)\]/i);
+        if (mapped) {
+          activeBlock.mappedLine = line.trim();
+          activeBlock.nativeThreadId = mapped[1].split(':').map(part => part.trim()).pop() || '';
+        }
+      }
+      if (activeBlock) virtualBlocks.push(activeBlock);
+
+      const selectedPid = String(data?.processPid || '').trim();
+      const selectedTid = String(data?.threadId || '').trim().toLowerCase().replace(/^0x/, '');
+      const selectedBlocks = virtualBlocks.filter(block => {
+        if (!/^nAMgr$/i.test(block.process)) return false;
+        const pidMatches = !selectedPid || !block.pid || block.pid.toLowerCase() === selectedPid.toLowerCase();
+        const mappedTid = block.nativeThreadId.toLowerCase().replace(/^0x/, '');
+        const tidMatches = !selectedTid || !mappedTid || mappedTid === selectedTid ||
+          mappedTid.replace(/^0+/, '') === selectedTid.replace(/^0+/, '');
+        return pidMatches && tidMatches;
+      });
+      let matchedVirtualThread = selectedBlocks.find(block =>
+        /\b(?:Agent Name|class\s*=\s*0200|NoteID)\b/i.test(block.lines.join('\n'))
+      ) || selectedBlocks[0] || null;
+      if (!matchedVirtualThread && /\bnAMgr\b/i.test(virtualThreadText)) {
+        matchedVirtualThread = {
+          header: String(data?.matchedVirtualThreadHeader || ''),
+          process: 'nAMgr',
+          pid: '',
+          vThreadId: '',
+          mappedLine: String(data?.matchedPThreadLine || ''),
+          nativeThreadId: '',
+          lines: virtualThreadText.split(/\r?\n/).filter(Boolean)
+        };
+      }
+
+      const resourceLines = matchedVirtualThread?.lines || [];
+      const databaseRecords = [];
+      for (const line of resourceLines) {
+        const match = line.match(/\b(?:Database|DbPath|file)\s*[:=]\s*(.+?\.(?:nsf|ntf|box|nsg|nsh|nnd|ncf))\b/i);
+        if (!match) continue;
+        const database = match[1].trim().replace(/^[`"']+|[`"',;]+$/g, '');
+        if (!databaseRecords.some(record => record.database.toLowerCase() === database.toLowerCase())) {
+          databaseRecords.push({ database, line: line.trim() });
+        }
+      }
+      const noteRecords = [];
+      for (let index = 0; index < resourceLines.length; index++) {
+        const line = resourceLines[index];
+        const classMatch = line.match(/\bclass\s*=\s*(0x)?([0-9a-f]{4})\b/i);
+        const noteMatch = line.match(/\bNoteID\s*=\s*(0x[0-9a-f]+|[0-9a-f]+)/i);
+        const agentMatch = line.match(/\bAgent\s+Name\s*=\s*["']([^"']+)["']/i);
+        const agentNote = classMatch?.[2]?.toLowerCase() === '0200';
+        const documentNote = classMatch?.[2]?.toLowerCase() === '0001';
+        if (!noteMatch && !agentMatch && !agentNote && !documentNote) continue;
+        const relatedLines = resourceLines.slice(Math.max(0, index - 1), Math.min(resourceLines.length, index + 2));
+        const relatedAgent = relatedLines.map(item => item.match(/\bAgent\s+Name\s*=\s*["']([^"']+)["']/i)?.[1]).find(Boolean);
+        const noteId = noteMatch?.[1] || '';
+        const kind = agentNote ? 'agent' : documentNote ? 'document' : agentMatch ? 'agent' : 'note';
+        if (noteId || relatedAgent) {
+          const key = `${kind}:${noteId.toLowerCase()}:${String(relatedAgent || agentMatch?.[1] || '').toLowerCase()}`;
+          if (!noteRecords.some(record => record.key === key)) {
+            noteRecords.push({
+              key,
+              noteId,
+              classId: classMatch?.[2]?.toLowerCase() || '',
+              agentName: relatedAgent || agentMatch?.[1] || '',
+              kind,
+              line: line.trim()
+            });
+          }
+        }
+      }
+
+      const consoleText = String(data?.clientServerData?.lastLog || '');
+      const agentStarts = [];
+      const startPattern = /AMgr:\s*Start executing agent\s+['"]([^'"]+)['"]\s+in\s+['"]([^'"]+\.nsf)['"]/ig;
+      for (const match of consoleText.matchAll(startPattern)) {
+        agentStarts.push({ agentName: match[1].trim(), database: match[2].trim(), line: match[0].trim() });
+      }
+      const crashConsoleLines = consoleText.split(/\r?\n/).filter(line =>
+        /\b(?:panic|fatal|crash|abnormal|exception|terminated|failed|failure)\b/i.test(line)
+      ).slice(-12);
+
+      const hasAgentEvidence = agentRuntimeLines.length > 0 ||
+        /\b(?:Agent Name|class\s*=\s*0200)\b/i.test(virtualThreadText) ||
+        agentStarts.length > 0;
+      const relevant = agentManagerFatal && hasAgentEvidence &&
+        ['CRASH', 'ABTERM', 'HANG', 'SHUTDOWNHANG'].includes(data?.conditionType);
+      if (!relevant) return { relevant: false };
+
+      const agentNotes = noteRecords.filter(record => record.kind === 'agent');
+      const documentNotes = noteRecords.filter(record => record.kind === 'document');
+      const consoleAgent = agentStarts.find(entry =>
+        !databaseRecords.length || databaseRecords.some(record =>
+          record.database.toLowerCase().endsWith(entry.database.toLowerCase()) ||
+          entry.database.toLowerCase().endsWith(record.database.toLowerCase())
+        )
+      ) || agentStarts[0];
+      const agentName = agentNotes.find(record => record.agentName)?.agentName ||
+        consoleAgent?.agentName || '';
+      const databaseName = databaseRecords[0]?.database || consoleAgent?.database || '';
+      const fatalActions = [];
+      if (agentRuntimeLines.some(line => /nlsxbe\.ANNote::/i.test(line))) {
+        fatalActions.push('an external LSX backend (nlsxbe) operation; identify the specific LSX class and values involved');
+      }
+      if (agentRuntimeLines.some(line => /NSFNoteUpdate|NoteUpdateImpl/i.test(line))) {
+        fatalActions.push('a Notes document update (NSFNoteUpdate / NoteUpdateImpl); review the target document and update logic');
+      }
+      if (agentRuntimeLines.some(line => /OSLockObject|LockHandleExt/i.test(line))) {
+        fatalActions.push('Notes object/handle locking (OSLockObject / LockHandleExt); investigate handle validity, object lifecycle, and preceding memory-corruption evidence');
+      }
+      if (agentRuntimeLines.some(line => /CAssistant::Run|CRawActionLotusScript::Run|LSIThread::|LSsThread::/i.test(line))) {
+        fatalActions.push('LotusScript agent runtime frames; review the agent operations immediately before the failure');
+      }
+      const fatalAction = fatalActions.length ?
+        `The captured fatal stack includes ${fatalActions.join('; ')}.` :
+        'The fatal stack includes Agent Manager dispatch/runtime frames; correlate them with the resolved virtual-thread database and agent objects.';
+      return {
+        relevant: true,
+        fatalHeader,
+        faultProcess: data?.faultProcess || '',
+        processPid: data?.processPid || '',
+        threadId: data?.threadId || '',
+        agentRuntimeLines,
+        matchedVirtualThread,
+        databaseRecords,
+        noteRecords,
+        agentNotes,
+        documentNotes,
+        agentStarts,
+        crashConsoleLines,
+        agentName,
+        databaseName,
+        fatalAction,
+        conditionType: data?.conditionType || '',
+        platform: data?.metadata?.platform || 'Unknown',
+        dominoVersion: data?.metadata?.dominoVersion || 'Not extracted'
+      };
+    }
+
+    function formatAgentCrashRecommendation(report) {
+      if (!report?.relevant) return '';
+      const agentNote = report.agentNotes?.[0];
+      const documentNote = report.documentNotes?.[0];
+      const agentName = report.agentName || 'Not resolved from captured evidence';
+      const database = report.databaseName || 'Not resolved from captured evidence';
+      const classLabel = agentNote?.classId || (agentNote ? '0200' : 'Not captured');
+      const lines = [
+        '1. ISSUE ASSESSMENT & CRASH CULPRIT',
+        `The captured diagnostics associate this ${report.conditionType.toLowerCase()} with the Agent Manager (nAMgr) process while a background or scheduled agent was active. This identifies the execution context, not necessarily a defect in the agent itself; validate the original NSD, agent code, and database before assigning root cause.`,
+        `Target Database: ${database}`,
+        `Target Agent Name: ${agentName} (NoteID: ${agentNote?.noteId || 'Not captured'}, Class: ${classLabel})`,
+        `Document Note (if applicable): NoteID: ${documentNote?.noteId || 'Not identified'}, Class: ${documentNote?.classId || '0001 when identified as a document note'}`,
+        report.fatalAction,
+        '',
+        '2. DIAGNOSTIC EVIDENCE BREAKDOWN',
+        'Fatal thread banner (quoted from the NSD where available):',
+        report.fatalHeader ? `> ${report.fatalHeader}` : '- No matching fatal-thread banner was available in the parsed data.',
+        'Key Agent Manager / agent runtime frames:',
+        ...(report.agentRuntimeLines.length ?
+          report.agentRuntimeLines.map(line => `> ${line.trim()}`) :
+          ['- No recognized agent-runtime frame was captured; the nAMgr / agent-object correlation is based on the virtual-thread or console evidence.']),
+        'Matched VThread / PThread and object-resource evidence:',
+        report.matchedVirtualThread?.header ? `> ${report.matchedVirtualThread.header}` : '- No matching VThread header was captured.',
+        report.matchedVirtualThread?.mappedLine ? `> ${report.matchedVirtualThread.mappedLine}` : '- No matching PThread mapping was captured.',
+        ...(report.matchedVirtualThread?.lines || []).filter(line =>
+          /\b(?:Database|DbPath|file|NoteID|class\s*=|Agent\s+Name)\b/i.test(line)
+        ).map(line => `> ${line}`),
+        'Agent Manager console evidence:',
+        ...(report.agentStarts?.length ?
+          report.agentStarts.map(entry => `> ${entry.line}`) :
+          ['- No AMgr “Start executing agent” line was found in the captured console excerpt.']),
+        ...(report.crashConsoleLines?.length ?
+          report.crashConsoleLines.map(line => `> ${line.trim()}`) : []),
+        `- Environment: ${report.platform}; Domino ${report.dominoVersion}.`,
+        '',
+        '3. IMMEDIATE CUSTOMER ACTIONS (MITIGATION & ISOLATION)',
+        report.agentName ?
+          `- In Domino Designer or Domino Administrator, locate agent “${report.agentName}” in ${database} and, after coordinating with the application owner, temporarily uncheck Enabled or change its trigger to Never / Action menu selection. Preserve the current design and schedule for later comparison.` :
+          '- Use the resolved database/agent details from the complete NSD and Domino Directory to identify the scheduled agent. Do not disable unrelated agents based only on an nAMgr stack.',
+        '- If the agent cannot be changed promptly, review whether the signer’s “Run scheduled agents” access can be temporarily restricted in the Server document Security settings. Coordinate with administrators because this can affect other scheduled-agent workloads; restore the required access after the controlled isolation test.',
+        documentNote?.noteId ?
+          `- The stack references document NoteID ${documentNote.noteId}. Back up the database and, with Domino Support/admin approval during a maintenance window, consider database maintenance on the affected NSF: \`load fixup -F "${database}"\` followed by \`load updall -R "${database}"\`. Verify paths, transaction-logging requirements, and backup/recovery procedures before running maintenance.` :
+          '- If evidence points to note update/locking, identify the exact target document from the complete NSD. Back up the database and consult Domino Support before running Fixup or Updall; do not run repair commands against production data without a recovery plan.',
+        '',
+        '4. ACTION PLAN FOR ROOT CAUSE ANALYSIS & CODE REVIEW',
+        '- Identify the agent implementation language (LotusScript, Java, @Formula, or Simple Action) and inspect the source around the fatal operation.',
+        `- Review the crash-adjacent operation: ${report.fatalAction}`,
+        '- For repeated document updates, look for tight loops, stale handles, and objects that are not released/recycled correctly (including Java Notes objects). For backend LSX classes and NotesNote / NotesDocument.Save operations, validate note/item handles and rich-text values.',
+        '- Reproduce the agent manually against a non-production replica with representative documents. Use the LotusScript Debugger or approved local logging; compare with the production signer, schedule, and execution context.',
+        '- Correlate crash timing with the Agent Manager start message, database activity, relevant temporary/debug files (including .DTF), and any writes to log.nsf.',
+        '',
+        '5. ADDITIONAL DEBUG PARAMETERS (SCHEDULED AGENT MANAGER TASKS)',
+        'These settings concern background Agent Manager tasks (nAMgr), not Web/HTTP agents. Coordinate with HCL Support and change control; verbose logging can increase NSD/console volume and affect performance. Capture the original notes.ini and remove temporary settings after the diagnostic window.',
+        'Verbose Agent Manager tracing:',
+        '  Debug_AMgr=*',
+        'Common options include c (control parameters), e (events), l (loading), m (memory warnings), p (performance statistics), r (runtime reports), s (scheduling), v (verbose), and * (all options).',
+        'Lighter execution logging alternative:',
+        '  Log_AgentManager=1',
+        'Log_AgentManager options: 0 (no debug), 1 (partial/complete run information), 2 (complete successful run information).',
+        '',
+        '6. MUST GATHER CHECKLIST',
+        'Collect and provide through the approved support channel:',
+        '- From data\\IBM_TECHNICAL_SUPPORT: complete NSD log (for example, nsd_<platform>_<host>_<date>.log), console.log, semdebug.txt if generated, and sysinfo.',
+        `- The affected database (${database}) containing the target agent and representative/sample documents, transferred securely for lab reproduction under the organization’s data-handling policy.`,
+        '- Agent implementation language, agent name, signer ID, schedule/trigger, and whether the agent or signer changed recently.',
+        '',
+        '7. REFERENCE LINKS FOR ENGINEERS (SWE QUICK LINKS)',
+        '- Agent Manager Debugging Information (HCL Domino Designer): https://help.hcltechsw.com/dom_designer/12.0.0/basic/h_debug_agents_am_debugger.html',
+        '- Collecting data for Lotus Domino server crash: https://support.hcltechsw.com/csm?id=kb_article&sysparm_article=KB0028295',
+        '- Troubleshooting Notes/Domino abnormal terminations on W32: https://support.hcltechsw.com/csm?id=kb_article&sysparm_article=KB0026338'
+      ];
+      return lines.join('\n');
+    }
+
     function buildNsdAnalysisReport(data, plan) {
       const platformData = data.platformData || {};
       const stack = String(data.stackFramesDump || '');
@@ -445,6 +1271,7 @@
           handleExhaustion: Boolean(platformData.handleExhaustion),
           topBlocks: memoryBlocks
         },
+        memoryFailureAssessment: plan.memoryReport || null,
         disks: {
           usage: diskUsage,
           highUsage: highUsageDisks
@@ -454,6 +1281,9 @@
           noteIds: finding.noteIds,
           possibleAgents: finding.possibleAgents
         })),
+        thirdPartySoftwareAssessment: plan.thirdPartyReport || null,
+        abnormalTerminationAssessment: plan.abtermReport || null,
+        agentCrashAssessment: plan.agentReport || null,
         deterministicRecommendation: {
           rationale: plan.rationale,
           advice: plan.detailedAdvice,
@@ -552,8 +1382,32 @@
         detailedAdvice: '',
         actionSteps: [],
         params: [],
-        aiRecommendation: ''
+        aiRecommendation: '',
+        thirdPartyReport: null,
+        memoryReport: null,
+        abtermReport: null,
+        agentReport: null
       };
+      const agentEvidence = data.agentCrashEvidence ||
+        extractAgentCrashEvidence(data, data.rawText || '');
+      if (agentEvidence.relevant) {
+        plan.agentReport = formatAgentCrashRecommendation(agentEvidence);
+      }
+      const abtermEvidence = data.abtermEvidence ||
+        extractAbtermEvidence(data, data.rawText || '');
+      if (abtermEvidence.relevant && condition === 'ABTERM') {
+        plan.abtermReport = formatAbtermRecommendation(abtermEvidence);
+      }
+      const memoryIssueAssessment = data.memoryIssueEvidence ||
+        extractMemoryIssueEvidence(data, data.rawText || '');
+      if (memoryIssueAssessment.relevant) {
+        plan.memoryReport = formatMemoryIssueRecommendation(memoryIssueAssessment);
+      }
+      if (condition === 'CRASH' || condition === 'ABTERM') {
+        plan.thirdPartyReport = formatThirdPartySoftwareRecommendation(
+          data.thirdPartyEvidence || extractThirdPartySoftwareEvidence(data)
+        );
+      }
 
       if (condition === 'HANG' || condition === 'SHUTDOWNHANG') {
         plan.params.push({
@@ -643,9 +1497,9 @@
 
       if (proc.includes('http') || stack.includes('nhttp') || stack.includes('inotes')) {
         plan.params.push({
-          param: 'DEBUG_HTTP',
+          param: 'HTTPEnableThreadDebug',
           value: '1',
-          purpose: 'Logs incoming HTTP request URIs, response codes, and session tokens.'
+          purpose: 'Enables HTTP thread debugging for troubleshooting Domino HTTP task behavior.'
         });
         if (stack.includes('ssl') || stack.includes('tls')) {
           plan.params.push({
@@ -755,6 +1609,14 @@
       const elSteps = document.getElementById('debugIncidentSuggestionsContainer');
       const elTbody = document.getElementById('debugParamsTableBody');
       const elSnippet = document.getElementById('debugNotesIniSnippetBlock');
+      const thirdPartyPanel = document.getElementById('thirdPartyRecommendationPanel');
+      const thirdPartyText = document.getElementById('thirdPartyRecommendationText');
+      const memoryPanel = document.getElementById('memoryRecommendationPanel');
+      const memoryText = document.getElementById('memoryRecommendationText');
+      const abtermPanel = document.getElementById('abtermRecommendationPanel');
+      const abtermText = document.getElementById('abtermRecommendationText');
+      const agentPanel = document.getElementById('agentRecommendationPanel');
+      const agentText = document.getElementById('agentRecommendationText');
 
       if (elTask) elTask.innerText = `Target Task: ${plan.targetTask}`;
       if (elCond) elCond.innerText = `Pattern: ${plan.conditionType}`;
@@ -762,6 +1624,24 @@
       if (elRat) elRat.innerText = plan.rationale;
       if (elAdv) elAdv.innerText = plan.detailedAdvice;
       if (elTypeBadge) elTypeBadge.innerText = `Incident: ${plan.conditionType}`;
+      if (thirdPartyPanel && thirdPartyText) {
+        const showThirdPartyReport = Boolean(plan.thirdPartyReport) &&
+          (plan.conditionType === 'CRASH' || plan.conditionType === 'ABTERM');
+        thirdPartyPanel.classList.toggle('hidden', !showThirdPartyReport);
+        thirdPartyText.textContent = showThirdPartyReport ? plan.thirdPartyReport : '';
+      }
+      if (memoryPanel && memoryText) {
+        memoryPanel.classList.toggle('hidden', !plan.memoryReport);
+        memoryText.textContent = plan.memoryReport || '';
+      }
+      if (abtermPanel && abtermText) {
+        abtermPanel.classList.toggle('hidden', !plan.abtermReport);
+        abtermText.textContent = plan.abtermReport || '';
+      }
+      if (agentPanel && agentText) {
+        agentPanel.classList.toggle('hidden', !plan.agentReport);
+        agentText.textContent = plan.agentReport || '';
+      }
 
       if (elSteps) {
         if (plan.actionSteps && plan.actionSteps.length > 0) {
@@ -836,6 +1716,18 @@
       text += `Incident Type: ${plan.conditionType}\n\n`;
       text += `DIAGNOSTIC SUMMARY:\n${plan.rationale}\n\n`;
       text += `ANALYSIS & ADVICE:\n${plan.detailedAdvice}\n\n`;
+      if (plan.thirdPartyReport) {
+        text += `THIRD-PARTY SOFTWARE ASSESSMENT:\n${plan.thirdPartyReport}\n\n`;
+      }
+      if (plan.memoryReport) {
+        text += `MEMORY FAILURE ASSESSMENT:\n${plan.memoryReport}\n\n`;
+      }
+      if (plan.abtermReport) {
+        text += `ABNORMAL TERMINATION ASSESSMENT:\n${plan.abtermReport}\n\n`;
+      }
+      if (plan.agentReport) {
+        text += `AGENT CRASH ASSESSMENT:\n${plan.agentReport}\n\n`;
+      }
 
       if (plan.actionSteps && plan.actionSteps.length > 0) {
         text += `RECOMMENDED STEP-BY-STEP ACTIONS:\n`;
@@ -873,11 +1765,22 @@
     window.removeParamFromActivePlan = removeParamFromActivePlan;
     window.synthesizeDebugPlan = synthesizeDebugPlan;
     window.updateDebugPlanUI = updateDebugPlanUI;
+    window.extractThirdPartySoftwareEvidence = extractThirdPartySoftwareEvidence;
+    window.formatThirdPartySoftwareRecommendation = formatThirdPartySoftwareRecommendation;
+    window.extractMemoryIssueEvidence = extractMemoryIssueEvidence;
+    window.formatMemoryIssueRecommendation = formatMemoryIssueRecommendation;
+    window.extractAbtermEvidence = extractAbtermEvidence;
+    window.formatAbtermRecommendation = formatAbtermRecommendation;
+    window.extractAgentCrashEvidence = extractAgentCrashEvidence;
+    window.formatAgentCrashRecommendation = formatAgentCrashRecommendation;
     window.copyNotesIniBlockOnly = copyNotesIniBlockOnly;
     window.copyCustomerDebugInstructions = copyCustomerDebugInstructions;
     window.setStackViewMode = setStackViewMode;
     window.copyPass2StackDump = copyPass2StackDump;
     window.setNsdPreviewSections = setNsdPreviewSections;
+    window.filterDirectoryListingTable = filterDirectoryListingTable;
+    window.setDirectoryListingViewMode = setDirectoryListingViewMode;
+    window.filterNsdBatchReview = filterNsdBatchReview;
     window.analyzePendingNsd = analyzePendingNsd;
     window.toggleNsdMetadata = toggleNsdMetadata;
     window.toggleBannerFatalStack = toggleBannerFatalStack;
@@ -916,15 +1819,25 @@
         dropZone.classList.remove('drop-active');
 
         if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-          handleFile(e.dataTransfer.files[0]);
+          handleFiles(e.dataTransfer.files);
         }
       });
 
       fileInput.addEventListener('change', (e) => {
         if (e.target.files && e.target.files.length > 0) {
-          handleFile(e.target.files[0]);
+          handleFiles(e.target.files);
         }
       });
+    }
+
+    function handleFiles(fileList) {
+      const files = Array.from(fileList || []).filter(file => file && typeof file.text === 'function');
+      if (!files.length) return;
+      if (files.length === 1) {
+        handleFile(files[0]);
+        return;
+      }
+      analyzeNsdBatch(files);
     }
 
     function handleFile(file) {
@@ -941,6 +1854,235 @@
         document.getElementById('btnNewUpload').classList.add('hidden');
         nsdShowToast(`Failed to read NSD file: ${err.message}`, 'error');
       });
+    }
+
+    async function analyzeNsdBatch(files) {
+      const fileInput = document.getElementById('fileInput');
+      const batchTab = document.getElementById('tabBtnBatchReview');
+      batchTab?.classList.add('hidden');
+      nsdBatchReviewFindings = [];
+      showLoader(`Reading and comparing ${files.length} NSD files...`);
+      let firstAnalysis = null;
+      const analyses = [];
+
+      try {
+        for (let index = 0; index < files.length; index++) {
+          const file = files[index];
+          const status = document.getElementById('loaderStatus');
+          if (status) status.textContent = `Reading NSD ${index + 1} of ${files.length}: ${file.name}...`;
+          let text;
+          try {
+            text = await readNsdFileFully(file);
+          } catch (error) {
+            throw new Error(`${file.name}: ${error.message}`);
+          }
+          if (!text.trim()) throw new Error(`${file.name} contains no analyzable text.`);
+
+          let preview;
+          try {
+            preview = await requestNsdParserWorker('preview', { text, sourceName: file.name });
+          } catch (error) {
+            if (!nsdParserWorkerUnavailable) throw error;
+            const metadata = extractMetadata(text, file.name);
+            preview = {
+              metadata,
+              conditionType: detectNsdConditionType(text, metadata),
+              analyzerKey: getNsdAnalyzerKey(metadata.platform)
+            };
+          }
+
+          let parsed;
+          try {
+            parsed = await requestNsdParserWorker('parse', {
+              text,
+              sourceName: file.name,
+              analyzerKey: preview.analyzerKey
+            });
+          } catch (error) {
+            if (!nsdParserWorkerUnavailable) throw error;
+            parsed = parseNSD(text, file.name, preview.analyzerKey);
+          }
+
+          const analysis = { sourceName: file.name, parsed };
+          analyses.push(analysis);
+          if (!firstAnalysis) {
+            firstAnalysis = { ...analysis, text, analyzerKey: preview.analyzerKey };
+          }
+        }
+
+        processRawNSD(firstAnalysis.text, firstAnalysis.sourceName, firstAnalysis.analyzerKey, firstAnalysis.parsed);
+        if (!currentAnalysisData) return;
+        renderNsdBatchReview(analyses);
+        batchTab?.classList.remove('hidden');
+        switchLndMainTab('batchReview');
+        nsdShowToast(`Compared ${files.length} NSD files; duplicate findings are grouped.`, 'success');
+      } catch (error) {
+        console.error(error);
+        hideLoader();
+        document.getElementById('uploadView').classList.remove('hidden');
+        document.getElementById('resultsView').classList.add('nsd-hidden');
+        document.getElementById('analysisResultsContent').classList.add('hidden');
+        document.getElementById('nsdAnalysisTabs').classList.add('hidden');
+        document.getElementById('btnNewUpload').classList.add('hidden');
+        nsdShowToast(`Could not compare the NSD files: ${error.message}`, 'error');
+      } finally {
+        if (fileInput) fileInput.value = '';
+      }
+    }
+
+    function renderNsdBatchReview(analyses) {
+      const uniqueFindings = new Map();
+      let totalObservations = 0;
+      const addFinding = (category, value, sourceName) => {
+        if (value === null || value === undefined) return;
+        const text = typeof value === 'string' ? value.trim() : JSON.stringify(value);
+        if (!text || /^(?:--|n\/a|null|undefined)$/i.test(text) ||
+            /^no (?:disk information|system information|user environment|memory usage summary|processes found|directory listing data found)/i.test(text)) return;
+        totalObservations++;
+        const key = `${category.toLowerCase()}\n${text.toLowerCase().replace(/\s+/g, ' ')}`;
+        if (!uniqueFindings.has(key)) {
+          uniqueFindings.set(key, { category, value: text, sources: new Set() });
+        }
+        uniqueFindings.get(key).sources.add(sourceName);
+      };
+      const addLines = (category, value, sourceName) => {
+        String(value || '').split(/\r?\n/).forEach(line => addFinding(category, line, sourceName));
+      };
+      const addRows = (category, rows, sourceName, project = row => row) => {
+        (Array.isArray(rows) ? rows : []).forEach(row => addFinding(category, project(row), sourceName));
+      };
+
+      for (const { sourceName, parsed } of analyses) {
+        const metadata = parsed.metadata || {};
+        [
+          ['Server', metadata.serverName],
+          ['Platform', metadata.platform],
+          ['Domino version', metadata.dominoVersion],
+          ['Incident time', metadata.incidentTime],
+          ['Incident type', parsed.conditionType],
+          ['Affected process', parsed.faultProcess],
+          ['Process ID', parsed.processPid],
+          ['Thread ID', parsed.threadId],
+          ['Crash arguments', parsed.crashArgs]
+        ].forEach(([category, value]) => addFinding(category, value, sourceName));
+        addLines('Fatal thread stack', parsed.stackFramesDump, sourceName);
+        addLines('Virtual thread evidence', parsed.virtualThreadsRaw, sourceName);
+        addLines('Process handle table', parsed.handleTableRaw, sourceName);
+        addLines('Collections evidence', parsed.collectionsRaw, sourceName);
+        addRows('Open database', parsed.openDatabases, sourceName);
+        addRows('Database NoteID / agent', parsed.windowsDatabaseFindings, sourceName);
+        addRows('Collection', parsed.collectionsList, sourceName);
+        addRows('Process memory', parsed.processMemoryRows, sourceName);
+        addRows('Top process memory block', (parsed.top10Sections || []).flatMap(section =>
+          (section.rows || []).map(row => `${section.categoryName}: ${JSON.stringify(row)}`)), sourceName);
+
+        const clientServer = parsed.clientServerData || {};
+        addRows('notes.ini setting', clientServer.notesIni?.items, sourceName,
+          item => `${item.parameter}=${item.value}`);
+        addRows('Directory listing entry', (clientServer.directoryListings || []).flatMap(listing =>
+          listing.entries.map(entry => `${listing.directory} · ${entry.details}`)), sourceName);
+        addRows('Process', clientServer.processList?.rows, sourceName);
+        addRows('Active user', clientServer.activeUsers?.rows, sourceName);
+        addRows('Memory metric', clientServer.memory?.items, sourceName,
+          item => `${item.parameter}: ${item.value}`);
+        addRows('Server information', clientServer.serverInfos?.items, sourceName,
+          item => `${item.parameter}: ${item.value}`);
+        addLines('Disk information', clientServer.localDisks, sourceName);
+        addLines('System information', clientServer.systemInfo, sourceName);
+        addRows('System information', clientServer.systemInfoTable, sourceName);
+        addLines('User environment', clientServer.userEnvironment, sourceName);
+        addRows('PID.NBF process', clientServer.shutdownHangProcesses?.rows, sourceName);
+        addLines('Console log evidence', clientServer.lastLog, sourceName);
+        addLines('IBM i job log evidence', clientServer.joblog, sourceName);
+        addLines('Server statistics', clientServer.serverStats?.rawText, sourceName);
+        addLines('Shared handle table', clientServer.sharedHandleTables?.rawText, sourceName);
+        addLines('Shared memory statistics', clientServer.sharedMemoryStats?.rawText, sourceName);
+        addLines('Top shared memory blocks', clientServer.top10Shared?.rawText, sourceName);
+
+        const platformData = parsed.platformData || {};
+        addRows('Platform process tree', platformData.processTree, sourceName);
+        addRows('Platform process', platformData.osProcesses, sourceName);
+        addRows('Platform disk usage', platformData.diskUsage, sourceName);
+        addRows('Platform file descriptor', platformData.fileDescriptors?.paths, sourceName);
+        addRows('Platform process information', platformData.processInfoItems, sourceName);
+        addRows('Platform memory block', platformData.memoryBlocks, sourceName);
+        addRows('Platform memory warning', platformData.memoryWarnings, sourceName);
+        addLines('Platform user information', platformData.userEnvironment?.raw, sourceName);
+        addLines('Platform system information', platformData.systemInfo?.raw, sourceName);
+      }
+
+      nsdBatchReviewFindings = Array.from(uniqueFindings.values(), finding => ({
+        ...finding,
+        sources: Array.from(finding.sources)
+      }));
+      const duplicateCount = Math.max(0, totalObservations - nsdBatchReviewFindings.length);
+      const summary = document.getElementById('batchReviewSummary');
+      if (summary) {
+        summary.textContent = `${analyses.length} NSDs analyzed · ${nsdBatchReviewFindings.length.toLocaleString()} unique findings · ${duplicateCount.toLocaleString()} repeated observations grouped`;
+      }
+      const fileCount = document.getElementById('batchReviewFileCount');
+      if (fileCount) fileCount.textContent = analyses.map(file => file.sourceName).join(' · ');
+      const search = document.getElementById('filterBatchReviewInput');
+      if (search) search.value = '';
+      filterNsdBatchReview();
+    }
+
+    function filterNsdBatchReview() {
+      const query = (document.getElementById('filterBatchReviewInput')?.value || '').trim().toLowerCase();
+      const findings = nsdBatchReviewFindings.filter(finding =>
+        `${finding.category}\n${finding.value}\n${finding.sources.join('\n')}`.toLowerCase().includes(query));
+      const container = document.getElementById('batchReviewTable');
+      if (!container) return;
+      container.replaceChildren();
+      if (!findings.length) {
+        const emptyMessage = document.createElement('p');
+        emptyMessage.className = 'p-3 text-xs text-slate-500';
+        emptyMessage.textContent = nsdBatchReviewFindings.length ?
+          'No unique findings match this search.' : 'No comparable findings were extracted from these NSDs.';
+        container.append(emptyMessage);
+        return;
+      }
+
+      const table = document.createElement('table');
+      table.className = 'w-full text-left font-mono text-[11px] border-collapse';
+      const head = document.createElement('thead');
+      head.className = 'sticky top-0 bg-sky-950 text-white';
+      const headerRow = document.createElement('tr');
+      ['Finding type', 'Unique information', 'Present in NSD(s)'].forEach(label => {
+        const cell = document.createElement('th');
+        cell.className = 'p-2 whitespace-nowrap';
+        cell.textContent = label;
+        headerRow.append(cell);
+      });
+      head.append(headerRow);
+      const body = document.createElement('tbody');
+      body.className = 'divide-y divide-slate-100 bg-white';
+      table.append(head, body);
+
+      const pageKey = 'nsd-batch-review';
+      const controlsId = 'nsd-batch-review-pagination';
+      paginatedTablePages.set(pageKey, 0);
+      const renderPage = page => {
+        body.replaceChildren(...findings.slice(page * NSD_TABLE_PAGE_ROWS, (page + 1) * NSD_TABLE_PAGE_ROWS).map(finding => {
+          const row = document.createElement('tr');
+          row.className = 'hover:bg-sky-50/50';
+          [finding.category, finding.value, finding.sources.join(', ')].forEach(value => {
+            const cell = document.createElement('td');
+            cell.className = 'p-2 align-top whitespace-pre-wrap break-words';
+            cell.textContent = value;
+            row.append(cell);
+          });
+          return row;
+        }));
+        document.getElementById(controlsId)?.remove();
+        const controls = createPagerControls(pageKey, findings.length, NSD_TABLE_PAGE_ROWS, 'unique findings', renderPage);
+        if (controls) {
+          controls.id = controlsId;
+          container.append(controls);
+        }
+      };
+      container.append(table);
+      renderPage(0);
     }
 
     async function readNsdFileFully(file) {
@@ -1163,13 +2305,35 @@
         checkbox.checked = true;
         checkbox.className = 'rounded border-slate-300 text-amber-600 focus:ring-amber-500';
         checkbox.dataset.sectionId = section.id;
+        checkbox.id = `preview-${section.id}`;
         checkbox.addEventListener('change', () => applyNsdPreviewSectionVisibility(checkbox));
         previewSection.classList.toggle('hidden', !checkbox.checked);
         const labelText = document.createElement('span');
         labelText.textContent = section.platformLabels?.[analyzerKey] || section.label;
 
         label.append(checkbox, labelText);
-        container.append(label);
+        if (section.id === 'wrapperCsDirectoryListing') {
+          const option = document.createElement('div');
+          option.className = 'flex flex-wrap items-center justify-between gap-2';
+          const directorySelectLabel = document.createElement('label');
+          directorySelectLabel.className = 'sr-only';
+          directorySelectLabel.htmlFor = 'nsdDirectoryListingSelect';
+          directorySelectLabel.textContent = 'Directory listing filter';
+          const directorySelect = document.createElement('select');
+          directorySelect.id = 'nsdDirectoryListingSelect';
+          directorySelect.className = 'max-w-full rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-700 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300';
+          directorySelect.setAttribute('aria-label', 'Filter directory listing by directory');
+          directorySelect.addEventListener('change', () => filterDirectoryListingTable());
+          const allOption = document.createElement('option');
+          allOption.value = '';
+          allOption.textContent = 'All directories';
+          directorySelect.append(allOption);
+          directorySelect.disabled = true;
+          option.append(label, directorySelectLabel, directorySelect);
+          container.append(option);
+        } else {
+          container.append(label);
+        }
       }
       updateNsdPreviewSectionCount();
     }
@@ -1215,6 +2379,8 @@
       globalShutdownHangProcessRows = [];
       globalShutdownHangProcessRawText = '';
       globalMemoryItems = [];
+      globalDirectoryListings = [];
+      nsdBatchReviewFindings = [];
       globalServerInfoItems = [];
       globalServerStatsData = { categories: {}, totalCount: 0, rawText: '' };
       globalSharedHandleTableItems = [];
@@ -1288,6 +2454,9 @@
       document.getElementById('resultsView').classList.add('nsd-hidden');
       document.getElementById('analysisResultsContent').classList.add('hidden');
       document.getElementById('nsdAnalysisTabs').classList.add('hidden');
+      document.getElementById('tabBtnBatchReview')?.classList.add('hidden');
+      document.getElementById('tabContentBatchReview')?.classList.add('hidden');
+      switchLndMainTab('threadProcess');
       document.getElementById('nsdAnalyzeControls').classList.remove('hidden');
       document.getElementById('btnNewUpload').classList.add('hidden');
       document.getElementById('fileInput').value = '';
@@ -1298,18 +2467,16 @@
       const btnThreadProcess = document.getElementById('tabBtnThreadProcess');
       const btnClientServer = document.getElementById('tabBtnClientServer');
       const btnDebug = document.getElementById('tabBtnDebug');
+      const btnBatchReview = document.getElementById('tabBtnBatchReview');
       const contentThreadProcess = document.getElementById('tabContentThreadProcess');
       const contentClientServer = document.getElementById('tabContentClientServer');
       const contentDebug = document.getElementById('tabContentDebug');
+      const contentBatchReview = document.getElementById('tabContentBatchReview');
 
       if (!btnThreadProcess || !btnClientServer || !btnDebug || !contentThreadProcess || !contentClientServer || !contentDebug) return;
 
-      btnThreadProcess.classList.remove('active');
-      btnClientServer.classList.remove('active');
-      btnDebug.classList.remove('active');
-      contentThreadProcess.classList.add('hidden');
-      contentClientServer.classList.add('hidden');
-      contentDebug.classList.add('hidden');
+      [btnThreadProcess, btnClientServer, btnDebug, btnBatchReview].forEach(button => button?.classList.remove('active'));
+      [contentThreadProcess, contentClientServer, contentDebug, contentBatchReview].forEach(content => content?.classList.add('hidden'));
 
       if (tab === 'threadProcess') {
         btnThreadProcess.classList.add('active');
@@ -1320,6 +2487,9 @@
       } else if (tab === 'debug') {
         btnDebug.classList.add('active');
         contentDebug.classList.remove('hidden');
+      } else if (tab === 'batchReview' && btnBatchReview && contentBatchReview && !btnBatchReview.classList.contains('hidden')) {
+        btnBatchReview.classList.add('active');
+        contentBatchReview.classList.remove('hidden');
       }
     }
 
@@ -2423,6 +3593,8 @@
         lastLogPre.textContent = text || 'No console log entries found.';
       }
 
+      renderDirectoryListingSection(cs.directoryListings || []);
+
       if (cs.memory) {
         globalMemoryItems = cs.memory.items || [];
         document.getElementById('badge-secCsMemory').innerText =
@@ -2663,6 +3835,123 @@
 
     function setMemoryViewMode(mode) {
       toggleViewPair('table-secCsMemory', 'content-secCsMemory', 'btnMemoryTable', 'btnMemoryRaw', mode === 'table');
+    }
+
+    function renderDirectoryListingSection(listings) {
+      globalDirectoryListings = listings;
+      const directorySelect = document.getElementById('nsdDirectoryListingSelect');
+      const directoryOptions = Array.from(new Map(listings.map(listing =>
+        [listing.directory.toLowerCase(), listing.directory])).values());
+      if (directorySelect) {
+        directorySelect.replaceChildren();
+        const allOption = document.createElement('option');
+        allOption.value = '';
+        allOption.textContent = `All directories (${directoryOptions.length})`;
+        directorySelect.append(allOption);
+        directoryOptions.forEach(directory => {
+          const option = document.createElement('option');
+          option.value = directory;
+          option.textContent = directory;
+          directorySelect.append(option);
+        });
+        directorySelect.disabled = directoryOptions.length === 0;
+        directorySelect.value = '';
+      }
+
+      const badge = document.getElementById('badge-secCsDirectoryListing');
+      if (badge) {
+        const count = listings.reduce((total, listing) => total + listing.entries.length, 0);
+        badge.textContent = `${directoryOptions.length} directories · ${count} entries`;
+      }
+      const search = document.getElementById('filterDirectoryListingInput');
+      if (search) search.value = '';
+      setDirectoryListingViewMode('table');
+      filterDirectoryListingTable();
+    }
+
+    function filterDirectoryListingTable() {
+      paginatedTablePages.set('directory-listing', 0);
+      const directorySelect = document.getElementById('nsdDirectoryListingSelect');
+      const selectedDirectory = directorySelect?.value || '';
+      const query = (document.getElementById('filterDirectoryListingInput')?.value || '').trim().toLowerCase();
+      const selectedListings = globalDirectoryListings.filter(listing =>
+        !selectedDirectory || listing.directory.toLowerCase() === selectedDirectory.toLowerCase());
+      const rows = selectedListings.flatMap(listing => listing.entries).filter(row =>
+        !query || [row.directory, row.name, row.type, row.size, row.created, row.modified, row.details]
+          .some(value => String(value || '').toLowerCase().includes(query)));
+      const tableContainer = document.getElementById('table-secCsDirectoryListing');
+      if (!tableContainer) return;
+      tableContainer.replaceChildren();
+      if (rows.length === 0) {
+        const emptyMessage = document.createElement('p');
+        emptyMessage.className = 'p-3 text-xs text-slate-500';
+        emptyMessage.textContent = globalDirectoryListings.length ?
+          'No directory entries match this search.' : 'No directory listing data found in this NSD.';
+        tableContainer.append(emptyMessage);
+        return;
+      }
+
+      const table = document.createElement('table');
+      table.className = 'w-full text-left font-mono text-[11px] border-collapse';
+      const head = document.createElement('thead');
+      head.className = 'sticky top-0 bg-teal-950 text-white';
+      const headerRow = document.createElement('tr');
+      ['Directory', 'Entry', 'Type', 'Size', 'Created', 'Modified', 'Raw details'].forEach(label => {
+        const cell = document.createElement('th');
+        cell.className = 'p-2 whitespace-nowrap';
+        cell.textContent = label;
+        headerRow.append(cell);
+      });
+      head.append(headerRow);
+      const body = document.createElement('tbody');
+      body.className = 'divide-y divide-slate-100 bg-white';
+      table.append(head, body);
+
+      const pageKey = 'directory-listing';
+      const controlsId = 'directory-listing-pagination';
+      const renderPage = page => {
+        const start = page * NSD_TABLE_PAGE_ROWS;
+        const pageRows = rows.slice(start, start + NSD_TABLE_PAGE_ROWS);
+        body.replaceChildren(...pageRows.map(item => {
+          const row = document.createElement('tr');
+          row.className = 'hover:bg-teal-50/40';
+          [item.directory, item.name, item.type, item.size, item.created, item.modified, item.details].forEach(value => {
+            const cell = document.createElement('td');
+            cell.className = 'p-2 align-top whitespace-pre-wrap break-words';
+            cell.textContent = value || '';
+            row.append(cell);
+          });
+          return row;
+        }));
+        document.getElementById(controlsId)?.remove();
+        const controls = createPagerControls(pageKey, rows.length, NSD_TABLE_PAGE_ROWS, 'entries', renderPage);
+        if (controls) {
+          controls.id = controlsId;
+          tableContainer.append(controls);
+        }
+      };
+      tableContainer.append(table);
+      renderPage(Math.min(paginatedTablePages.get(pageKey) || 0,
+        Math.max(0, Math.ceil(rows.length / NSD_TABLE_PAGE_ROWS) - 1)));
+    }
+
+    function setDirectoryListingViewMode(mode) {
+      toggleViewPair(
+        'table-secCsDirectoryListing',
+        'content-secCsDirectoryListing',
+        'btnDirectoryListingTable',
+        'btnDirectoryListingRaw',
+        mode === 'table'
+      );
+      if (mode === 'raw') {
+        const selectedDirectory = document.getElementById('nsdDirectoryListingSelect')?.value || '';
+        const selectedListings = globalDirectoryListings.filter(listing =>
+          !selectedDirectory || listing.directory.toLowerCase() === selectedDirectory.toLowerCase());
+        const rawText = selectedListings.map(listing =>
+          `Directory: ${listing.directory}\n${listing.rawText}`).join('\n\n');
+        const rawOutput = document.getElementById('content-secCsDirectoryListing');
+        if (rawOutput) rawOutput.value = rawText || 'No directory listing data found in this NSD.';
+      }
     }
 
     function renderProcessListSection(pList) {
@@ -3704,6 +4993,48 @@
       const pass2Data = extractPass2StackFramesDump(text);
 
       const clientServerData = extractClientServerSections(text, meta.platform);
+      const thirdPartyEvidence = extractThirdPartySoftwareEvidence({
+        metadata: meta,
+        conditionType,
+        faultProcess,
+        processPid,
+        threadId,
+        fatalThreadHeader: stackDumpData.matchedHeader,
+        stackFramesDump: stackDumpData.stackText,
+        mmOsData,
+        clientServerData
+      }, text);
+      const agentCrashEvidence = extractAgentCrashEvidence({
+        metadata: meta,
+        conditionType,
+        faultProcess,
+        processPid,
+        threadId,
+        fatalThreadHeader: stackDumpData.matchedHeader,
+        stackFramesDump: stackDumpData.stackText,
+        matchedVirtualThreadHeader: virtualThreadsData.matchedHeader,
+        matchedPThreadLine: virtualThreadsData.matchedPThread,
+        virtualThreads: virtualThreadsData.items,
+        virtualThreadsRaw: virtualThreadsData.rawText,
+        clientServerData
+      }, text);
+      const memoryIssueEvidence = extractMemoryIssueEvidence({
+        platformData,
+        processMemoryRows: procHeapMem.rows,
+        top10Sections: top10Data.sections,
+        top10Raw: top10Data.rawText
+      }, text);
+      const abtermEvidence = extractAbtermEvidence({
+        metadata: meta,
+        conditionType,
+        faultProcess,
+        processPid,
+        threadId,
+        mmOsData,
+        fatalThreadHeader: stackDumpData.matchedHeader,
+        stackFramesDump: stackDumpData.stackText,
+        clientServerData
+      }, text);
 
       if (clientServerData?.serverInfos?.items) {
         const sInfoItem = clientServerData.serverInfos.items.find(it =>
@@ -3742,6 +5073,10 @@
         matchedPThreadLine: virtualThreadsData.matchedPThread,
         clientServerData,
         platformData,
+        memoryIssueEvidence,
+        abtermEvidence,
+        agentCrashEvidence,
+        thirdPartyEvidence,
         analyzerKey
       };
     }
@@ -5377,6 +6712,133 @@
       };
     }
 
+    function parseDirectoryListingEntries(rawText, directory) {
+      return rawText.split(/\r?\n/).map(line => {
+        const trimmed = line.trim();
+        if (!trimmed || /^<@@|^<@{10,}>|^[-=| ]{3,}$/.test(trimmed) ||
+            /^(?:directory|path)\s*[:=]\s*/i.test(trimmed) ||
+            /^size\s+created\s+modified\s+path$/i.test(trimmed) ||
+            /^(?:total\s+\d+|directory of\b|volume in drive\b|volume serial number\b)/i.test(trimmed)) {
+          return null;
+        }
+
+        const windowsNsdEntry = trimmed.match(/^(DIR|\d[\d,]*)\s+(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\s+(\d{1,2}:\d{2})\s+(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\s+(\d{1,2}:\d{2})\s+(.+)$/i);
+        if (windowsNsdEntry) {
+          return {
+            directory,
+            name: windowsNsdEntry[6],
+            type: windowsNsdEntry[1].toUpperCase() === 'DIR' ? 'Directory' : 'File',
+            size: windowsNsdEntry[1].toUpperCase() === 'DIR' ? '' : windowsNsdEntry[1].replace(/,/g, ''),
+            created: `${windowsNsdEntry[2]} ${windowsNsdEntry[3]}`,
+            modified: `${windowsNsdEntry[4]} ${windowsNsdEntry[5]}`,
+            details: trimmed
+          };
+        }
+
+        const unixEntry = trimmed.match(/^([bcdlps-][rwxStTs-]{9})\s+\d+\s+(\S+)\s+(\S+)\s+(\d+)\s+([A-Za-z]{3}\s+\d{1,2}\s+(?:\d{2}:\d{2}|\d{4}))\s+(.+)$/);
+        if (unixEntry) {
+          return {
+            directory,
+            name: unixEntry[6],
+            type: unixEntry[1][0] === 'd' ? 'Directory' : unixEntry[1][0] === 'l' ? 'Link' : 'File',
+            size: unixEntry[4],
+            created: '',
+            modified: unixEntry[5],
+            details: trimmed
+          };
+        }
+
+        const windowsEntry = trimmed.match(/^(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\s+(\d{1,2}:\d{2}\s*[AP]M)\s+(<DIR>|\d[\d,]*)\s+(.+)$/i);
+        if (windowsEntry) {
+          return {
+            directory,
+            name: windowsEntry[4],
+            type: windowsEntry[3].toUpperCase() === '<DIR>' ? 'Directory' : 'File',
+            size: windowsEntry[3].toUpperCase() === '<DIR>' ? '' : windowsEntry[3].replace(/,/g, ''),
+            created: '',
+            modified: `${windowsEntry[1]} ${windowsEntry[2]}`,
+            details: trimmed
+          };
+        }
+
+        return { directory, name: trimmed, type: '', size: '', created: '', modified: '', details: trimmed };
+      }).filter(Boolean);
+    }
+
+    function extractDirectoryListings(text) {
+      const candidates = [];
+      const directoryListingLabel = /(?:\bdirector(?:y|ies)\b.*\b(?:list(?:ing)?s?|contents?|entries|files)\b|\b(?:list(?:ing)?s?|contents?)\s+of\s+(?:the\s+)?director(?:y|ies)\b)/i;
+      const topLevelSections = [];
+      const topLevelPattern = /^<@{10,}>\r?\nSection:\s*([^\r\n]+?)\r?\n<@{10,}>/gim;
+      let sectionMatch;
+      while ((sectionMatch = topLevelPattern.exec(text)) !== null) {
+        topLevelSections.push({
+          name: sectionMatch[1].trim(),
+          start: topLevelPattern.lastIndex,
+          end: text.length,
+          headerStart: sectionMatch.index
+        });
+      }
+      topLevelSections.forEach((section, index) => {
+        if (topLevelSections[index + 1]) section.end = topLevelSections[index + 1].headerStart;
+      });
+
+      const addCandidate = (label, rawText) => {
+        const raw = rawText.trim();
+        if (!raw) return;
+        candidates.push({ label: label.trim(), rawText: raw });
+      };
+
+      for (const section of topLevelSections) {
+        const body = text.slice(section.start, section.end);
+        if (directoryListingLabel.test(section.name)) {
+          addCandidate(section.name, body);
+          continue;
+        }
+
+        const subsectionPattern = /^<@@\s*(.*?)\s*@@>\s*$/gm;
+        const subsections = [];
+        let subsectionMatch;
+        while ((subsectionMatch = subsectionPattern.exec(body)) !== null) {
+          subsections.push({
+            title: subsectionMatch[1].trim(),
+            start: subsectionPattern.lastIndex,
+            end: body.length,
+            headerStart: subsectionMatch.index
+          });
+        }
+        subsections.forEach((subsection, index) => {
+          if (subsections[index + 1]) subsection.end = subsections[index + 1].headerStart;
+        });
+        subsections.filter(subsection => directoryListingLabel.test(subsection.title))
+          .forEach(subsection => addCandidate(subsection.title, body.slice(subsection.start, subsection.end)));
+      }
+
+      const headingPattern = /^\s*(?:Directory\s+Listing|Directory\s+Contents|Directory\s+of)\s*(?::|->|-)?\s*([^\r\n]*)\r?\n/gim;
+      let headingMatch;
+      while ((headingMatch = headingPattern.exec(text)) !== null) {
+        let end = text.length;
+        const nextMarker = text.slice(headingPattern.lastIndex).search(/^(?:<@@|<@{10,}>|\s*(?:Directory\s+Listing|Directory\s+Contents|Directory\s+of)\b)/im);
+        if (nextMarker >= 0) end = headingPattern.lastIndex + nextMarker;
+        addCandidate(`Directory Listing ${headingMatch[1].trim()}`.trim(),
+          text.slice(headingPattern.lastIndex, end));
+      }
+
+      const uniqueListings = new Map();
+      for (const candidate of candidates) {
+        const labelPath = candidate.label.match(/((?:[a-z]:[\\/]|\\\\|\/)[^\r\n"'<>]*?)["']?\s*$/i);
+        const commandPath = candidate.rawText.match(/^\s*(?:\$?\s*(?:ls|dir|find|WRKLNK)\b[^\r\n]*?\s+)(?:["']?)([a-z]:[\\/][^\r\n"']+|\\\\[^\r\n"']+|\/[^\r\n"']+)/im);
+        const bodyPath = candidate.rawText.match(/^\s*(?:directory|path)\s*[:=]\s*["']?([a-z]:[\\/][^\r\n"']+|\\\\[^\r\n"']+|\/[^\r\n"']+)/im);
+        const directory = (labelPath?.[1] || commandPath?.[1] || bodyPath?.[1] || candidate.label)
+          .trim().replace(/[\\/"']+$/, '');
+        const key = `${directory.toLowerCase()}\n${candidate.rawText}`;
+        if (uniqueListings.has(key)) continue;
+        const entries = parseDirectoryListingEntries(candidate.rawText, directory);
+        uniqueListings.set(key, { directory, rawText: candidate.rawText, entries });
+      }
+      return Array.from(uniqueListings.values());
+    }
+
     function extractClientServerSections(text, platform = '') {
       const notesIniData = extractNotesIniData(text);
       const isIbmi = /\b(?:IBM\s*i|OS\/?400)\b/i.test(platform);
@@ -5430,6 +6892,7 @@
       return {
         isIbmi,
         notesIni: notesIniData,
+        directoryListings: extractDirectoryListings(text),
         lastLog: isIbmi ?
           extractIbmiConsoleEntries(text) :
           extractDelimited(text, /Last\s+Console\s+Log\s+Messages/i),
