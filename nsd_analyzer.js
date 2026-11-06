@@ -707,6 +707,8 @@
 
     function formatMemoryIssueRecommendation(report) {
       if (!report?.relevant) return '';
+      const showHttpMitigation = ['HANG', 'CRASH'].includes(report.conditionType) &&
+        /\bn?http(?:\.exe)?\b/i.test(report.faultProcess || '');
       const categoryNames = {
         A: 'Shared / Process Memory Exhaustion / Fragmentation',
         B: 'Memory Leak (Progressive Degradation)',
@@ -746,16 +748,21 @@
       if (report.progressiveSignals.length) {
         lines.push('Possible longitudinal leak indicators:', ...report.progressiveSignals.map(line => `- ${line}`));
       }
+      if (showHttpMitigation) {
+        lines.push(
+          '',
+          '3. IMMEDIATE WORKAROUNDS & MITIGATION',
+          '- For HTTP Out Of Private Memory, review with the Domino administrator and, if appropriate for the deployed version/workload, add the following to notes.ini and restart HTTP during an approved maintenance window:',
+          '  INotesUseNotesMemory=0',
+          '  HTTPUseNotesMemory=0',
+          '- For pool sizing or block contention, search the exact block Typename in the HCL SPR/defect database; evaluate workload distribution (including home-server load) and verify whether a supported pool limit applies. Do not increase limits without confirming OS memory headroom.',
+          '- If corruption is suspected, preserve the original NSD and avoid treating pool-size changes as a fix until the overwrite source is isolated.'
+        );
+      }
+      const sectionOffset = showHttpMitigation ? 0 : -1;
       lines.push(
         '',
-        '3. IMMEDIATE WORKAROUNDS & MITIGATION',
-        '- For HTTP Out Of Private Memory, review with the Domino administrator and, if appropriate for the deployed version/workload, add the following to notes.ini and restart HTTP during an approved maintenance window:',
-        '  INotesUseNotesMemory=0',
-        '  HTTPUseNotesMemory=0',
-        '- For pool sizing or block contention, search the exact block Typename in the HCL SPR/defect database; evaluate workload distribution (including home-server load) and verify whether a supported pool limit applies. Do not increase limits without confirming OS memory headroom.',
-        '- If corruption is suspected, preserve the original NSD and avoid treating pool-size changes as a fix until the overwrite source is isolated.',
-        '',
-        '4. NEXT-STEP DATA COLLECTION & DEBUGGING ACTION PLAN',
+        `${4 + sectionOffset}. NEXT-STEP DATA COLLECTION & DEBUGGING ACTION PLAN`,
         'If a memory leak is suspected (periodic / gradual failure):',
         '- Configure a Domino Directory Program document: Program name `Server`; command line `-c "show memory dump"`; repeat every hour from startup until reproduction. Preserve files from IBM_TECHNICAL_SUPPORT (for example, memory_ServerName_YYYY_MM_DD@hh_mm_ss.dmp).',
         '- Analyze the collected dumps with LAZA: save them together, use “Annotate all memory dumps,” then “Analyze all annotated dumps”; inspect By Package and Block Type for “Incremental Only” growth and blocks exceeding 1.5 GB.',
@@ -768,7 +775,7 @@
         'If memory overwrite / corruption is suspected:',
         '- Add `Debug_checkmarkers=1` to notes.ini only with appropriate HCL/admin guidance. It can cause an immediate panic at detection time and help capture the offending stack before further corruption; special HCL Development debug binaries may be required for BBlock overwrite investigations.',
         '',
-        '5. REFERENCE LINKS FOR ENGINEERS (SWE QUICK LINKS)',
+        `${5 + sectionOffset}. REFERENCE LINKS FOR ENGINEERS (SWE QUICK LINKS)`,
         '- LotusScript Memory Leak Troubleshooting: https://support.hcltechsw.com/kb_view.do?sysparm_article=KB0024398',
         '- Collecting data for Lotus Domino server crash: https://support.hcltechsw.com/csm?id=kb_article&sysparm_article=KB0028295',
         '- Troubleshooting Notes/Domino abnormal terminations on W32: https://support.hcltechsw.com/csm?id=kb_article&sysparm_article=KB0026338'
@@ -1401,7 +1408,11 @@
       const memoryIssueAssessment = data.memoryIssueEvidence ||
         extractMemoryIssueEvidence(data, data.rawText || '');
       if (memoryIssueAssessment.relevant) {
-        plan.memoryReport = formatMemoryIssueRecommendation(memoryIssueAssessment);
+        plan.memoryReport = formatMemoryIssueRecommendation({
+          ...memoryIssueAssessment,
+          conditionType: condition,
+          faultProcess: data.faultProcess
+        });
       }
       if (condition === 'CRASH' || condition === 'ABTERM') {
         plan.thirdPartyReport = formatThirdPartySoftwareRecommendation(

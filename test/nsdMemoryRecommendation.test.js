@@ -42,8 +42,37 @@ test('classifies memory exhaustion and reports qualifying stats, blocks, and pro
   assert.match(recommendation, /SIZE=2147483648/);
   assert.match(recommendation, /BLK_FT_SEARCHTABLE/);
   assert.match(recommendation, /1\.5 GB/);
-  assert.match(recommendation, /HTTPUseNotesMemory=0/);
+  assert.doesNotMatch(recommendation, /HTTPUseNotesMemory=0/);
   assert.match(recommendation, /KB0024398/);
+});
+
+test('shows immediate mitigation only for HTTP hangs and crashes', () => {
+  const report = extractEvidence({}, 'Out Of Private Memory');
+
+  for (const conditionType of ['HANG', 'CRASH']) {
+    const recommendation = formatRecommendation({
+      ...report,
+      conditionType,
+      faultProcess: 'nHTTP.EXE'
+    });
+    assert.match(recommendation, /3\. IMMEDIATE WORKAROUNDS & MITIGATION/);
+    assert.match(recommendation, /HTTPUseNotesMemory=0/);
+  }
+
+  for (const [conditionType, faultProcess] of [
+    ['HANG', 'nserver'],
+    ['CRASH', 'nserver'],
+    ['ABTERM', 'nHTTP.EXE'],
+    ['SHUTDOWNHANG', 'nHTTP.EXE']
+  ]) {
+    const recommendation = formatRecommendation({
+      ...report,
+      conditionType,
+      faultProcess
+    });
+    assert.doesNotMatch(recommendation, /IMMEDIATE WORKAROUNDS & MITIGATION/);
+    assert.doesNotMatch(recommendation, /HTTPUseNotesMemory=0/);
+  }
 });
 
 test('excludes standard buffers and local blocks from high-allocation culprits', () => {
